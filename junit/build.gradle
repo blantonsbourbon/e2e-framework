@@ -1,0 +1,19 @@
+dependencies {
+    api project(':core')
+    api libs.junit.jupiter.api
+    // E2eExecution is the single whole-case execution/rerun layer; it needs
+    // the platform launcher at runtime for consumers.
+    api libs.junit.platform.launcher
+
+    testImplementation libs.junit.platform.launcher
+}
+
+tasks.named('test') {
+    // Fixture classes contain intentionally failing/skipped cases; they are
+    // executed through the JUnit Platform by the module's own tests, never
+    // directly by Gradle.
+    filter {
+        excludeTestsMatching 'dev.e2e.junit.fixtures.*'
+        excludeTestsMatching 'dev.e2e.junit.probe.*'
+    }
+}

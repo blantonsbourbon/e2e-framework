@@ -1,0 +1,83 @@
+import java.nio.file.Paths
+
+dependencies {
+    api project(':core')
+    api project(':junit')
+    // Official Allure JUnit integration: allure-junit5 brings the Jupiter
+    // extension (report entries) and allure-junit-platform brings the
+    // TestExecutionListener that drives AllureLifecycle and writes the
+    // standard *-result.json / *-container.json files.
+    api libs.allure.junit5
+    // E2eAllureTestExecutionListener implements the platform listener SPI.
+    api libs.junit.platform.launcher
+
+    testImplementation libs.junit.platform.launcher
+}
+
+// Pinned Allure commandline distribution used to generate the HTML report in
+// tests (and by consumers' CI). Resolved as a zip from Maven Central.
+configurations {
+    allureCli
+}
+
+dependencies {
+    allureCli "io.qameta.allure:allure-commandline:${libs.versions.allure.commandline.get()}@zip"
+}
+
+def allureCliHome = layout.buildDirectory.dir('allure-cli')
+
+tasks.register('prepareAllureCli', Copy) {
+    from(zipTree(configurations.allureCli.singleFile)) {
+        exclude '*/.DS_Store'
+    }
+    into(allureCliHome)
+}
+
+tasks.named('test') {
+    dependsOn 'prepareAllureCli'
+    systemProperty 'e2e.allure.cli.home', allureCliHome.get().asFile.absolutePath
+    // Fixture classes contain intentionally failing/skipped cases; they are
+    // executed through the JUnit Platform by the module's own tests.
+    filter {
+        excludeTestsMatching 'dev.e2e.allure.fixtures.*'
+    }
+}
+
+// Merges per-shard Allure result directories into one report-ready directory
+// (acceptance A14). Shards are the <results.allure-directory>/<run-uuid>
+// directories each execution node produces.
+//
+//   ./gradlew :allure:mergeResults \
+//       -Pallure.merge.out=build/allure-results-merged \
+//       -Pallure.merge.inputs=build/allure-results/<uuid1>,build/allure-results/<uuid2>
+//
+// Paths are resolved against the repository root. The merged directory is
+// then consumed by `allure generate` (see ci/e2e-ci.sh).
+def mergeOutProp = (project.findProperty('allure.merge.out')
+        ?: 'build/allure-results-merged').toString()
+def mergeOutDir = Paths.get(mergeOutProp).isAbsolute()
+        ? Paths.get(mergeOutProp).toAbsolutePath().toString()
+        : Paths.get(rootDir.absolutePath).resolve(mergeOutProp).toAbsolutePath().toString()
+def mergeInputDirs = (project.findProperty('allure.merge.inputs') ?: '')
+        .toString().split(',')
+        .collect { it.trim() }
+        .findAll { !it.isEmpty() }
+        .collect {
+            def p = Paths.get(it)
+            (p.isAbsolute() ? p : Paths.get(rootDir.absolutePath).resolve(p)).toAbsolutePath().toString()
+        }
+
+tasks.register('mergeResults', JavaExec) {
+    group = 'reporting'
+    description = 'Merges Allure shard result dirs into a single results directory.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.e2e.allure.AllureMerger'
+    args = [mergeOutDir] + mergeInputDirs
+    doFirst {
+        if (mergeInputDirs.isEmpty()) {
+            throw new GradleException(
+                    'allure.merge.inputs is empty — pass '
+                            + '-Pallure.merge.inputs=dir1,dir2,...)')
+        }
+    }
+}

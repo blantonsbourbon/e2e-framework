@@ -1,0 +1,56 @@
+plugins {
+    id 'java-library'
+}
+
+subprojects {
+    apply plugin: 'java-library'
+
+    group = 'dev.e2e'
+    // version comes from gradle.properties (see root file).
+
+    repositories {
+        mavenCentral()
+    }
+
+    java {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+        withSourcesJar()
+        withJavadocJar()
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+    }
+
+    dependencies {
+        testImplementation platform(libs.junit.bom)
+        testImplementation libs.junit.jupiter
+        testRuntimeOnly libs.junit.jupiter.engine
+        testRuntimeOnly libs.junit.platform.launcher
+    }
+
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+    }
+
+    // Maven consumption (P1): every library module publishes a standard
+    // Maven publication so consumers can declare plain Maven/Gradle-module
+    // dependencies. examples is a demo/test harness, not a published
+    // artifact.
+    if (name != 'examples') {
+        apply plugin: 'maven-publish'
+        publishing {
+            publications {
+                mavenJava(MavenPublication) {
+                    from components.java
+                }
+            }
+        }
+    }
+}
+
+// core must stay dependency-free: it must not depend on any other module.
+dependencies {
+    // (no dependencies for the root project)
+}
