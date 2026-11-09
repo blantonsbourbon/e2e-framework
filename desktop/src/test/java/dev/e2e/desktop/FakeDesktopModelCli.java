@@ -25,19 +25,58 @@ public final class FakeDesktopModelCli {
             case "list-apps" -> data = "{\"apps\":[{\"name\":\"Fixture\",\"pid\":42,\"process_instance\":\"boot:42\"}]}";
             case "list-windows" -> { require(flags.containsAll(List.of("--app", "Fixture"))); data = "[" + window + (scenario.equals("twin-windows") ? "," + window.replace("w-42-1", "w-42-2") : "") + "]"; }
             case "snapshot" -> {
+                if (scenario.equals("close") && Files.exists(root.resolve("closed"))) {
+                    error(command, "WINDOW_NOT_FOUND", "not_delivered", false); return;
+                }
                 require(flags.containsAll(List.of("--app", "Fixture", "--window-id", "w-42-1")));
                 Path count = root.resolve("snapshot-count");
                 int n = Files.exists(count) ? Integer.parseInt(Files.readString(count)) + 1 : 1;
                 Files.writeString(count, Integer.toString(n));
+                if (scenario.equals("depth") && flags.contains("--max-depth")) require(flags.get(flags.indexOf("--max-depth") + 1).equals("1"));
                 if (scenario.equals("delayed") && n >= 3) value = "ready";
                 data = "{\"app\":\"Fixture\",\"snapshot_id\":\"s" + n + "\",\"complete\":true,\"window\":" + window
                     + ",\"tree\":{\"role\":\"window\",\"children\":[{\"role\":\"textfield\",\"name\":\"Order\",\"value\":\"before\",\"native_id\":{\"kind\":\"automation_id\",\"value\":\"order-id\"},\"ref_id\":\"@s" + n + ":e1\"}]}}";
+            }
+            case "scroll", "scroll-to" -> {
+                require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
+                require(flags.get(flags.size() - 2).equals("--timeout-ms"));
+                require(!flags.contains("--headed"));
+                if (command.equals("scroll")) {
+                    require(flags.size() == 7 && flags.get(1).equals("--direction") && flags.get(2).equals("down")
+                            && flags.get(3).equals("--amount") && flags.get(4).equals("2"));
+                    Files.writeString(stored, "Scrolled");
+                } else {
+                    require(flags.size() == 3);
+                    Files.writeString(stored, "Visible");
+                    Files.writeString(root.resolve("visible"), "true");
+                }
+                data = "{\"action\":\"" + command + "\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"}}";
+            }
+            case "select" -> {
+                require(flags.size() == 4 && flags.get(2).equals("--timeout-ms"));
+                require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
+                Files.writeString(stored, flags.get(1));
+                data = "{\"action\":\"select\",\"disposition\":{\"delivery\":\"delivered_verified\",\"retry\":\"unsafe\"}}";
+            }
+            case "check", "uncheck", "expand", "collapse" -> {
+                require(flags.size() == 3 && flags.get(1).equals("--timeout-ms"));
+                require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
+                if (scenario.startsWith("semantic-")) {
+                    require(!Files.exists(root.resolve("semantic-attempt")));
+                    Files.writeString(root.resolve("semantic-attempt"), "1");
+                    if (scenario.equals("semantic-unsupported")) { error(command, "ACTION_NOT_SUPPORTED", "not_delivered", false); return; }
+                    if (scenario.equals("semantic-unsafe")) { error(command, "ACTION_FAILED", "delivered_unverified", false); return; }
+                }
+                Files.writeString(root.resolve(Set.of("check", "uncheck").contains(command) ? "checked" : "expanded"),
+                        Boolean.toString(Set.of("check", "expand").contains(command)));
+                data = "{\"action\":\"" + command + "\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"}}";
             }
             case "is" -> {
                 require(flags.size() == 3 && flags.get(1).equals("--property"));
                 require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
                 data = "{\"property\":\"" + flags.get(2) + "\",\"ref\":\"" + flags.get(0) + "\",\"applicable\":"
-                    + !scenario.equals("state-unknown") + ",\"result\":false}";
+                    + !scenario.equals("state-unknown") + ",\"result\":"
+                    + (scenario.equals("semantic") && Files.exists(root.resolve(flags.get(2))) && Boolean.parseBoolean(Files.readString(root.resolve(flags.get(2))))) + "}";
             }
             case "type" -> {
                 require(flags.contains("--headed"));
@@ -50,6 +89,10 @@ public final class FakeDesktopModelCli {
             case "click" -> {
                 require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e2"));
                 Files.writeString(stored, "submitted");
+                if (scenario.equals("close")) {
+                    require(!Files.exists(root.resolve("closed")));
+                    Files.writeString(root.resolve("closed"), "true");
+                }
                 data = "{\"action\":\"click\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"},\"steps\":[{\"label\":\"Invoke\",\"mechanism\":\"semantic_api\",\"outcome\":\"succeeded\"}]}";
             }
             case "set-value" -> {
@@ -87,10 +130,14 @@ public final class FakeDesktopModelCli {
         if (command.equals("snapshot") && scenario.equals("label")) {
             data = data.substring(0, data.length()-3) + ",{\"role\":\"statictext\",\"name\":\"Complete\",\"native_id\":{\"kind\":\"automation_id\",\"value\":\"result\"}}]}}";
         }
-        if (command.equals("snapshot") && scenario.equals("submit")) {
+        if (command.equals("list-windows") && scenario.equals("close") && Files.exists(root.resolve("closed"))) data = "[]";
+        if (command.equals("snapshot") && Set.of("submit", "close").contains(scenario)) {
             data = data.substring(0, data.length()-3) + ",{\"role\":\"button\",\"name\":\"Submit\",\"ref_id\":\"@s" + Files.readString(root.resolve("snapshot-count")) + ":e2\"}]}}";
         }
         if (command.equals("snapshot")) data = data.replace("\"value\":\"before\"", "\"value\":\"" + value + "\"");
+        if (command.equals("check") && scenario.equals("semantic-malformed")) data = data.replace("\"action\":\"check\"", "\"action\":\"click\"");
+        if (command.equals("snapshot") && scenario.equals("depth") && flags.contains("--max-depth"))
+            data = data.replace("\"role\":\"window\"", "\"role\":\"window\",\"children_count\":2");
         if (command.equals("snapshot") && scenario.equals("partial")) data = data.replace("\"complete\":true", "\"complete\":false,\"truncated\":true,\"nodes_observed\":2");
         if (command.equals("snapshot") && scenario.equals("identity-unproven")) data = data.replace("\"complete\":true", "\"complete\":true,\"identity_unproven\":true");
         if (command.equals("snapshot") && scenario.equals("twins")) data = data.replace("\"children\":[", "\"children\":[{\"role\":\"textfield\",\"name\":\"Order\",\"ref_id\":\"@s1:e2\"},");

@@ -17,12 +17,71 @@ class DesktopModelTest {
         DesktopCli cli = new DesktopCli(new DesktopProcessConfig(List.of(javaExecutable, "-XX:ActiveProcessorCount=2", "-cp", tests,
                 FakeDesktopModelCli.class.getName(), scenario), temporary, temporary.resolve(scenario),
                 Duration.ofSeconds(10), 16384, 1024));
-        CaseConfig config = scenario.equals("acknowledged-only")
+        CaseConfig config = (scenario.equals("acknowledged-only") || scenario.equals("close") || scenario.startsWith("semantic-"))
                 ? CaseConfig.resolve(java.util.Map.of("timeout.action", Duration.ofSeconds(3)), new java.util.Properties(), java.util.Map.of(), java.util.Map.of())
                 : scenario.startsWith("headed")
                     ? CaseConfig.resolve(java.util.Map.of("desktop.foreground.input", true), new java.util.Properties(), java.util.Map.of(), java.util.Map.of())
                     : CaseConfig.defaults();
         return new DesktopSession(new CaseScope("DESKTOP-MODEL", config), cli);
+    }
+
+    @Test void deliveredClickMayCloseItsWindowAndCallerChecksAbsence() {
+        var app = session("close").attach(42);
+        app.window("Document").locator(DesktopQuery.role("button").name("Submit")).click();
+        assertThrows(LocatorTimeoutException.class, () -> app.window("Document"));
+    }
+
+    @Test void checkboxSemanticActionsVerifyFreshStateAndStayHeadless() {
+        var box = session("semantic").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        box.check();
+        box.expectState(DesktopState.CHECKED, true);
+        box.uncheck();
+        box.expectState(DesktopState.CHECKED, false);
+    }
+
+    @Test void selectionVerifiesTheNewValueThroughTheDurableLocator() {
+        var combo = session("semantic").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        combo.select("Express");
+        combo.expectValue("Express");
+    }
+
+    @Test void expansionAndCollapseVerifyObservedSemanticState() {
+        var details = session("semantic").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        details.expand();
+        details.expectState(DesktopState.EXPANDED, true);
+        details.collapse();
+        details.expectState(DesktopState.EXPANDED, false);
+    }
+
+    @Test void scrollActionsUseNativeDirectionAndUnitsThenCallerChecksOutcome() {
+        var area = session("semantic").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        area.scroll(DesktopScrollDirection.DOWN, 2);
+        area.expectValue("Scrolled");
+        area.scrollTo();
+        area.expectValue("Visible");
+        assertThrows(IllegalArgumentException.class, () -> area.scroll(DesktopScrollDirection.DOWN, 0));
+    }
+
+    @Test void boundedObservationCannotTreatCutDescendantsAsAbsent() {
+        var window = session("depth").attach(42).window("Document");
+        assertThrows(DesktopObservationIncompleteException.class, () -> window.withMaxDepth(1)
+                .locator(DesktopQuery.role("textfield")).value());
+        assertEquals("before", window.locator(DesktopQuery.role("textfield")).value());
+        assertThrows(IllegalArgumentException.class, () -> window.withMaxDepth(51));
+    }
+
+    @Test void semanticRefusalsAndContradictionsNeverAuthorizeWriteReplayOrHeadedFallback() {
+        for (String scenario : List.of("semantic-unsupported", "semantic-unsafe")) {
+            var box = session(scenario).attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+            var failure = assertThrows(DesktopCommandException.class, box::check);
+            assertEquals(scenario.equals("semantic-unsupported") ? "ACTION_NOT_SUPPORTED" : "ACTION_FAILED", failure.platformCode());
+            box.expectValue("before");
+        }
+        var malformed = session("semantic-malformed").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        assertThrows(DriverProtocolException.class, malformed::check);
+        var contradiction = session("semantic-contradiction").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        var failure = assertThrows(AssertionFailure.class, contradiction::check);
+        assertEquals("FALSE", failure.context().get("observed"));
     }
 
     @Test void foregroundTypingRequiresOptInAndUsesQualifiedFreshRefWithHeadedFlag() {

@@ -79,15 +79,51 @@ public final class DesktopLocator {
         if (!result.path("applicable").booleanValue()) return DesktopStateValue.UNKNOWN;
         return result.path("result").booleanValue() ? DesktopStateValue.TRUE : DesktopStateValue.FALSE;
     }
-    /** Dispatches once and verifies the scoped window still has the expected identity.
-     * Follow this with an explicit business expectation on the resulting UI. */
+    /** Dispatches once; the caller asserts the business outcome, including window closure. */
     public void click() {
         TimeoutBudget budget = window.session().scope().actionBudget();
         String ref = DesktopSession.requiredText(resolve(budget), "ref_id");
         JsonNode report = window.session().execute("click", List.of(ref, "--timeout-ms",
                 Long.toString(Math.max(1, budget.requireRemaining("click").toMillis()))), budget);
         verifyReport("click", report);
-        window.snapshot(budget);
+    }
+    /** Sets the checked state semantically, then verifies it from fresh observations. */
+    public void check() { setSemanticState("check", DesktopState.CHECKED, true); }
+    public void uncheck() { setSemanticState("uncheck", DesktopState.CHECKED, false); }
+    /** Expands/collapses through accessibility only, with fresh semantic readback. */
+    public void expand() { setSemanticState("expand", DesktopState.EXPANDED, true); }
+    public void collapse() { setSemanticState("collapse", DesktopState.EXPANDED, false); }
+    /** Selects an option by display text once; the caller verifies the resulting UI state.
+     * A noneditable combo need not expose a writable or readable value pattern. */
+    public void select(String value) {
+        semanticAction("select", List.of(Objects.requireNonNull(value)), window.session().scope().actionBudget());
+    }
+    /** Scrolls once through the native accessibility path; assert the resulting UI explicitly. */
+    public void scroll(DesktopScrollDirection direction, int amount) {
+        Objects.requireNonNull(direction);
+        if (amount <= 0) throw new IllegalArgumentException("Scroll amount must be positive");
+        semanticAction("scroll", List.of("--direction", direction.name().toLowerCase(Locale.ROOT),
+                "--amount", Integer.toString(amount)), window.session().scope().actionBudget());
+    }
+    /** Brings this element into view semantically and checks its visible state. */
+    public void scrollTo() {
+        TimeoutBudget budget = window.session().scope().actionBudget();
+        semanticAction("scroll-to", List.of(), budget);
+        expectState(DesktopState.VISIBLE, true, budget);
+    }
+    private void setSemanticState(String action, DesktopState state, boolean expected) {
+        TimeoutBudget budget = window.session().scope().actionBudget();
+        semanticAction(action, List.of(), budget);
+        expectState(state, expected, budget);
+    }
+    private void semanticAction(String action, List<String> arguments, TimeoutBudget budget) {
+        String ref = DesktopSession.requiredText(resolve(budget), "ref_id");
+        List<String> command = new ArrayList<>();
+        command.add(ref);
+        command.addAll(arguments);
+        command.add("--timeout-ms");
+        command.add(Long.toString(Math.max(1, budget.requireRemaining(action).toMillis())));
+        verifyReport(action, window.session().execute(action, command, budget));
     }
     private static void verifyReport(String action, JsonNode report) {
         String delivery = report.path("disposition").path("delivery").asText();

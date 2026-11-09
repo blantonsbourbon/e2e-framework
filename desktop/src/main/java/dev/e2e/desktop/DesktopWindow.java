@@ -9,16 +9,27 @@ public final class DesktopWindow {
     private final DesktopSession session;
     private final DesktopApplication application;
     private final String id;
+    private final Integer maxDepth;
     DesktopWindow(DesktopSession session, DesktopApplication application, String id) {
-        this.session = session; this.application = application; this.id = id;
+        this(session, application, id, null);
+    }
+    private DesktopWindow(DesktopSession session, DesktopApplication application, String id, Integer maxDepth) {
+        this.session = session; this.application = application; this.id = id; this.maxDepth = maxDepth;
+    }
+    /** Returns a query view with a native depth cap. Truncated observations always fail closed. */
+    public DesktopWindow withMaxDepth(int depth) {
+        if (depth < 1 || depth > 50) throw new IllegalArgumentException("Observation depth must be between 1 and 50");
+        return new DesktopWindow(session, application, id, depth);
     }
     public String id() { return id; }
     public DesktopApplication application() { return application; }
     public DesktopLocator locator(DesktopQuery query) { return new DesktopLocator(this, List.of(Objects.requireNonNull(query))); }
     DesktopSession session() { return session; }
     JsonNode snapshot(TimeoutBudget budget) {
-        JsonNode data = session.execute("snapshot", List.of("--app", application.name(), "--window-id", id,
-                "--timeout-ms", Long.toString(Math.max(1, budget.requireRemaining("snapshot").toMillis()))), budget);
+        List<String> args = new ArrayList<>(List.of("--app", application.name(), "--window-id", id,
+                "--timeout-ms", Long.toString(Math.max(1, budget.requireRemaining("snapshot").toMillis()))));
+        if (maxDepth != null) args.addAll(List.of("--max-depth", maxDepth.toString()));
+        JsonNode data = session.execute("snapshot", args, budget);
         if (!id.equals(data.path("window").path("id").asText()) || !application.identityMatches(data.path("window")))
             throw new DesktopStaleReferenceException("Snapshot window/process identity changed", null, "STALE_WINDOW", Map.of("windowId", id));
         String snapshotId = DesktopSession.requiredText(data, "snapshot_id");

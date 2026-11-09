@@ -54,3 +54,28 @@ jobs:
             **/build/test-results/
             **/build/reports/tests/
           if-no-files-found: warn
+
+  windows-fixture-build:
+    name: Compile and package Windows fixture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: fixtures/windows
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: '10.0.402'
+      - name: Publish Windows x64 fixture
+        run: >-
+          dotnet publish E2e.WindowsFixture/E2e.WindowsFixture.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:EnableWindowsTargeting=true
+          -o "${{ github.workspace }}/artifacts/windows-fixture"
+      - name: Archive compiled Windows fixture
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-fixture-win-x64-${{ github.run_attempt }}
+          path: artifacts/windows-fixture/
+          if-no-files-found: error

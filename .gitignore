@@ -7,3 +7,8 @@ allure-report/
 test-results/
 playwright-report/
 *.hprof
+
+# Native application-under-test outputs
+fixtures/windows/**/bin/
+fixtures/windows/**/obj/
+artifacts/

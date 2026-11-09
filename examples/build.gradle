@@ -15,3 +15,62 @@ tasks.named('test') {
     systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
     systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
 }
+
+// Opt-in native acceptance stays off the default Web test runtime classpath.
+sourceSets {
+    webFixtureSupport {}
+    test {
+        compileClasspath += sourceSets.webFixtureSupport.output
+        runtimeClasspath += sourceSets.webFixtureSupport.output
+    }
+    fixtureSupport {}
+    crossAcceptance {
+        compileClasspath += sourceSets.fixtureSupport.output + sourceSets.webFixtureSupport.output
+        runtimeClasspath += sourceSets.fixtureSupport.output + sourceSets.webFixtureSupport.output
+    }
+    desktopAcceptance {
+        compileClasspath += sourceSets.fixtureSupport.output
+        runtimeClasspath += sourceSets.fixtureSupport.output
+    }
+}
+configurations {
+    webFixtureSupportImplementation.extendsFrom testImplementation
+    webFixtureSupportRuntimeOnly.extendsFrom testRuntimeOnly
+    crossAcceptanceImplementation.extendsFrom fixtureSupportImplementation
+    crossAcceptanceRuntimeOnly.extendsFrom fixtureSupportRuntimeOnly
+    fixtureSupportImplementation.extendsFrom testImplementation
+    fixtureSupportRuntimeOnly.extendsFrom testRuntimeOnly
+    desktopAcceptanceImplementation.extendsFrom fixtureSupportImplementation
+    desktopAcceptanceRuntimeOnly.extendsFrom fixtureSupportRuntimeOnly
+}
+dependencies {
+    fixtureSupportImplementation project(':desktop')
+}
+tasks.register('desktopAcceptance', Test) {
+    dependsOn ':allure:unpackAllure'
+    description = 'Run native Windows fixture acceptance; unsupported selected environments fail.'
+    group = 'verification'
+    testClassesDirs = sourceSets.desktopAcceptance.output.classesDirs
+    classpath = sourceSets.desktopAcceptance.runtimeClasspath
+    useJUnitPlatform { includeTags 'desktop' }
+    maxParallelForks = 1
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    systemProperty 'e2e.run.target', 'desktop'
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
+}
+
+// Both production providers preflight before the first Web action. The Desktop lease spans the whole case.
+tasks.register('crossAcceptance', Test) {
+    dependsOn ':allure:unpackAllure'
+    description = 'Run Web -> native Windows order import as one Allure case; unsupported selection fails.'
+    group = 'verification'
+    testClassesDirs = sourceSets.crossAcceptance.output.classesDirs
+    classpath = sourceSets.crossAcceptance.runtimeClasspath
+    useJUnitPlatform { includeTags 'cross-acceptance' }
+    maxParallelForks = 1
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    systemProperty 'e2e.run.target', 'cross_platform'
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
+}
