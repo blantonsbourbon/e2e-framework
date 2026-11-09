@@ -1,29 +1,8 @@
 dependencies {
     api project(':core')
-    // Optional JUnit integration seam: DesktopSupport.Probe (preflight) and
-    // SessionFactory (lazy desktop sessions). Consumers of the JUnit
-    // extension always have :junit on the classpath; the driver itself does
-    // not require it at compile time for core usage.
-    compileOnly project(':junit')
-
-    // Tests exercise the probe seam and session factory end-to-end.
     testImplementation project(':junit')
-
-    // Ticket #11: consumer-facing @E2eCase fixtures run through the real
-    // JUnit Platform + Allure integration inside DesktopChainVerificationTest.
-    testImplementation project(':allure')
     testImplementation libs.junit.platform.launcher
-
-    // Ticket #12 (A8): cross-end cases need the real Web session
-    // (WebExtension + Playwright) alongside the fake desktop driver.
-    testImplementation project(':web')
-}
-
-tasks.named('test') {
-    // Fixture classes contain the desktop E2E cases; they are executed
-    // through the JUnit Platform by DesktopChainVerificationTest, never
-    // directly by Gradle.
-    filter {
-        excludeTestsMatching 'dev.e2e.desktop.fixtures.*'
-    }
+    api libs.jackson.databind
+    implementation libs.jackson.core
+    implementation libs.jackson.annotations
 }

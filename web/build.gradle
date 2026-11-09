@@ -1,55 +1,54 @@
 dependencies {
     api project(':core')
-    api project(':junit')
     api libs.playwright
+    testImplementation project(':junit')
+    testImplementation libs.junit.platform.launcher
 }
 
-// Downloads the Playwright browser binaries (chromium/firefox/webkit) for the
-// pinned playwright version into the default browser cache
-// (~/.cache/ms-playwright or %USERPROFILE%\AppData\Local\ms-playwright).
-// Run once per machine/CI image before executing web cases:
-//   ./gradlew :web:installPlaywrightBrowsers
-// A missing browser runtime fails cases with an EnvironmentError that points
-// here.
-tasks.register('installPlaywrightBrowsers', JavaExec) {
+tasks.named('test') { useJUnitPlatform { excludeTags 'web-browser' } }
+tasks.register('browserAcceptance', Test) {
+    description = 'Runs real Playwright browser acceptance; requires installed browsers and OS dependencies.'
     group = 'verification'
-    description = 'Downloads Playwright browser binaries required by web cases.'
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'com.microsoft.playwright.CLI'
-    args 'install'
-}
-
-// The missing-runtime case needs a JVM whose browser cache is empty and whose
-// download host is unreachable, so it runs in a dedicated Test task (wired
-// into `check`) instead of the main `test` task.
-tasks.named('test') {
-    filter {
-        excludeTestsMatching 'dev.e2e.web.MissingBrowserRuntimeTest'
-    }
-}
-
-def noBrowsersDir = layout.buildDirectory.dir('no-browsers').get().asFile
-
-tasks.register('missingBrowserRuntimeTest', Test) {
-    group = 'verification'
-    description = 'Verifies missing browser binaries produce an actionable error.'
-    dependsOn testClasses
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
-    scanForTestClasses = false
-    filter {
-        includeTestsMatching 'dev.e2e.web.MissingBrowserRuntimeTest'
-    }
-    doFirst {
-        noBrowsersDir.mkdirs()
-    }
-    environment 'PLAYWRIGHT_BROWSERS_PATH', noBrowsersDir.absolutePath
-    // .invalid never resolves: download attempts fail fast (DNS) instead of
-    // hanging on connect timeouts, and PLAYWRIGHT_DOWNLOAD_HOST replaces all
-    // download mirrors so no real CDN is ever contacted.
-    environment 'PLAYWRIGHT_DOWNLOAD_HOST', 'http://pw-download.invalid'
+    useJUnitPlatform { includeTags 'web-browser' }
+    shouldRunAfter tasks.named('test')
+    // Explicit selected browser/config may be supplied to the Gradle process with -De2e.*.
+    systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
 }
 
-tasks.named('check') {
-    dependsOn 'missingBrowserRuntimeTest'
+// Each engine gets a separate process/task, so an explicitly enabled engine can never be skipped.
+def browserEngines = ['chromium', 'firefox', 'webkit']
+browserEngines.each { engine ->
+    tasks.register("browserAcceptance${engine.capitalize()}", Test) {
+        group = 'verification'
+        description = "Runs the same real native browser acceptance suite on ${engine}."
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = sourceSets.test.runtimeClasspath
+        useJUnitPlatform { includeTags 'web-browser' }
+        systemProperty 'e2e.web.browser', engine
+        shouldRunAfter tasks.named('test')
+    }
+}
+tasks.register('browserMatrix') {
+    group = 'verification'
+    description = 'Runs enabled real engines; -PwebBrowsers=chromium,firefox,webkit (all by default).'
+    def enabled = providers.gradleProperty('webBrowsers').getOrElse('chromium,firefox,webkit').split(',').collect { it.trim() }
+    if (enabled.any { !browserEngines.contains(it) }) {
+        throw new GradleException('webBrowsers must name chromium, firefox or webkit; no selected engine may be skipped')
+    }
+    dependsOn enabled.collect { "browserAcceptance${it.capitalize()}" }
+}
+
+// Uses the exact Playwright version selected by this adapter; provisioning is explicit.
+tasks.register('installBrowsers', JavaExec) {
+    group = 'verification'
+    description = 'Provision matching browser binaries; use -PplaywrightBrowsers=chromium,firefox,webkit or -PplaywrightWithDeps=true.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.microsoft.playwright.CLI'
+    doFirst {
+        args = ['install']
+        if (providers.gradleProperty('playwrightWithDeps').getOrElse('false').toBoolean()) args '--with-deps'
+        args providers.gradleProperty('playwrightBrowsers').getOrElse('chromium').split(',').toList()
+    }
 }

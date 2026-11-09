@@ -1,16 +1,15 @@
 plugins {
-    id 'java-library'
+    id 'base'
+}
+
+allprojects {
+    group = 'dev.e2e'
+    version = '0.1.0-SNAPSHOT'
 }
 
 subprojects {
     apply plugin: 'java-library'
-
-    group = 'dev.e2e'
-    // version comes from gradle.properties (see root file).
-
-    repositories {
-        mavenCentral()
-    }
+    apply plugin: 'maven-publish'
 
     java {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -21,36 +20,91 @@ subprojects {
 
     tasks.withType(JavaCompile).configureEach {
         options.release = 17
+        options.encoding = 'UTF-8'
+    }
+    tasks.withType(Javadoc).configureEach { options.encoding = 'UTF-8' }
+    tasks.withType(AbstractArchiveTask).configureEach {
+        preserveFileTimestamps = false
+        reproducibleFileOrder = true
+    }
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+        testLogging.exceptionFormat = 'full'
+        // Outer launcher tests select nested fixtures, including intentional failures.
+        exclude '**/*$*'
+        systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
     }
 
     dependencies {
-        testImplementation platform(libs.junit.bom)
-        testImplementation libs.junit.jupiter
-        testRuntimeOnly libs.junit.jupiter.engine
-        testRuntimeOnly libs.junit.platform.launcher
+        testImplementation platform(rootProject.libs.junit.bom)
+        testImplementation rootProject.libs.junit.jupiter
+        testRuntimeOnly rootProject.libs.junit.platform.launcher
     }
 
-    tasks.withType(Test).configureEach {
-        useJUnitPlatform()
-    }
-
-    // Maven consumption (P1): every library module publishes a standard
-    // Maven publication so consumers can declare plain Maven/Gradle-module
-    // dependencies. examples is a demo/test harness, not a published
-    // artifact.
-    if (name != 'examples') {
-        apply plugin: 'maven-publish'
-        publishing {
-            publications {
-                mavenJava(MavenPublication) {
-                    from components.java
+    publishing {
+        publications {
+            mavenJava(MavenPublication) {
+                from components.java
+                artifactId = "e2e-${project.name}"
+                pom {
+                    name = "E2E ${project.name}"
+                    description = "Pure Java E2E framework ${project.name} module"
                 }
+            }
+        }
+        repositories {
+            maven {
+                name = 'build'
+                url = rootProject.layout.buildDirectory.dir('repository')
             }
         }
     }
 }
 
-// core must stay dependency-free: it must not depend on any other module.
-dependencies {
-    // (no dependencies for the root project)
+tasks.named('wrapper') {
+    gradleVersion = '8.14.3'
+    distributionType = Wrapper.DistributionType.BIN
+    distributionUrl = 'https://downloads.gradle.org/distributions/gradle-8.14.3-bin.zip'
+    networkTimeout = 120000
+    distributionSha256Sum = 'bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531'
+}
+
+// Validate the actual published consumer boundary, independently of project dependencies.
+tasks.register('verifyPublications') {
+    group = 'verification'
+    description = 'Publish locally and validate Java 17 jars, POMs, metadata and dependency-free Core.'
+    dependsOn subprojects.collect { it.tasks.named('publish') }
+    doLast {
+        subprojects.each { module ->
+            def directory = layout.buildDirectory.dir("repository/dev/e2e/e2e-${module.name}/${version}").get().asFile
+            def repositoryMetadata = new groovy.xml.XmlSlurper().parse(new File(directory, 'maven-metadata.xml'))
+            def artifact = { extension, classifier ->
+                def snapshot = repositoryMetadata.versioning.snapshotVersions.snapshotVersion.find {
+                    it.extension.text() == extension && it.classifier.text() == classifier
+                }
+                if (!snapshot.size()) throw new GradleException("Missing ${module.name} ${extension}/${classifier} metadata")
+                def file = new File(directory, "e2e-${module.name}-${snapshot.value.text()}${classifier ? '-' + classifier : ''}.${extension}")
+                if (!file.isFile()) throw new GradleException("Missing published artifact ${file.name}")
+                file
+            }
+            artifact('jar', 'sources')
+            artifact('jar', 'javadoc')
+            def pom = new groovy.xml.XmlSlurper().parse(artifact('pom', ''))
+            if (pom.groupId.text() != 'dev.e2e' || pom.artifactId.text() != "e2e-${module.name}" || pom.version.text() != version.toString()) {
+                throw new GradleException("Invalid coordinates for ${module.name}")
+            }
+            if (module.name == 'core' && !pom.dependencies.dependency.isEmpty()) throw new GradleException('Core POM has production dependencies')
+            def metadata = new groovy.json.JsonSlurper().parse(artifact('module', ''))
+            if (module.name == 'core' && metadata.variants.any { it.dependencies }) throw new GradleException('Core metadata has production dependencies')
+            new java.util.jar.JarFile(artifact('jar', '')).withCloseable { jar ->
+                jar.entries().each { entry ->
+                    if (entry.name.endsWith('.class')) {
+                        def bytes = jar.getInputStream(entry).withCloseable { it.readNBytes(8) }
+                        int major = ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff)
+                        if (major != 61) throw new GradleException("${entry.name} is not Java 17 bytecode")
+                    }
+                }
+            }
+        }
+    }
 }

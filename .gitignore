@@ -1,5 +1,15 @@
 .gradle/
-build/
 **/build/
-*.iml
 .idea/
+*.iml
+allure-results/
+allure-report/
+test-results/
+playwright-report/
+*.hprof
+
+# Native application-under-test outputs
+fixtures/**/bin/
+fixtures/**/obj/
+artifacts/
+verification/consumer/target/

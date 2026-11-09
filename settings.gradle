@@ -1,2 +1,11 @@
-rootProject.name = 'e2e-framework'
+pluginManagement {
+    repositories { gradlePluginPortal() }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories { mavenCentral() }
+}
+
+rootProject.name = 'pure-java-e2e'
 include 'core', 'junit', 'web', 'desktop', 'allure', 'examples'

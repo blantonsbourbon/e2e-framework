@@ -1,74 +1,20 @@
-# CI integration (ticket #14, acceptance A14–A17)
+# CI entrypoints
 
-`ci/e2e-ci.sh` is the reference pipeline. It runs the Gradle suite, leaves
-the raw per-shard Allure result directories untouched for archival, merges
-them, generates the HTML report, and exits with the **test** exit code —
-report generation can never turn a failing suite green.
+The active [backend workflow](../.github/workflows/backend.yml) runs Linux Chromium/Firefox/WebKit, Windows Web, publication consumers, and validated multi-node reporting. Native Windows Desktop/cross-end acceptance is an explicit opt-in on an interactive node.
 
-```bash
-bash ci/e2e-ci.sh                      # ./gradlew build + merge + report
-E2E_TEST_TASKS="test" bash ci/e2e-ci.sh
-E2E_RESULTS_DIR=build/web-slice/allure-results bash ci/e2e-ci.sh
-```
-
-`ci/github-actions.yml` shows the same flow as a GitHub Actions workflow:
-artifacts are uploaded with `if: always()` so raw results and the report
-survive test failures.
-
-## Reruns (A15)
-
-Whole-case reruns are opt-in via `execution.max-reruns` and executed by the
-single execution layer `dev.e2e.junit.E2eExecution` — never implicitly, and
-never by retrying individual actions:
-
-```java
-E2eExecution.Run run = E2eExecution.run(request);
-// run.results() contains EVERY attempt; CaseResult.attempt() is the
-// 1-based rerun ordinal, caseId/paramKey/uniqueId stay stable.
-```
-
-In Allure, attempts of one logical case share `case.id`, `case.param` and
-`historyId` (Allure groups them as retries) and are distinguished by the
-`case.attempt` parameter/label. For Gradle-driven runs, wrap test execution
-in a `JavaExec`/custom task that calls `E2eExecution.run(...)`, or set
-`execution.max-reruns` only where `E2eExecution` is the entry point.
-
-`E2eExecution` also fails loudly when a selection contains **zero tests**
-(A17) unless `execution.allow-empty=true` is set explicitly.
-
-## Secrets (A16)
-
-- Credentials are environment-injected; `dev.e2e.core.secret.Secrets`
-  auto-collects env vars with credential-bearing names
-  (`*PASSWORD*`, `*SECRET*`, `*TOKEN*`, `*_API_KEY`, …) and also accepts
-  explicit `Secrets.register(value)`.
-- Everything serialized is masked **before** it reaches disk: step
-  parameters (sensitive names collapse to `***`), step/case text,
-  status-details messages and traces, diagnostic attachments, and text
-  evidence payloads — enforced again at the `AllureResultsWriter` boundary
-  (`SecretMaskingResultsWriter`) so even adapter-written fields are covered.
-- `Evidence.sensitive()` content is never attached; binary artifacts that
-  cannot be reliably masked must use it.
-- `attachments.sensitive-screenshots=false` suppresses screenshots and UIA
-  snapshots entirely (they may show credentials that cannot be redacted).
-
-## Report merge (A14)
-
-Each execution shard writes to `<results.allure-directory>/<run-uuid>/`.
-Merge them before `allure generate`:
+The shell entrypoint retained from the parallel implementation now uses the consolidated framework's pinned Gradle/Allure tasks:
 
 ```bash
-./gradlew :allure:mergeResults \
-    -Pallure.merge.out=build/allure-results-merged \
-    -Pallure.merge.inputs=build/allure-results/<uuid1>,build/allure-results/<uuid2>
-allure generate build/allure-results-merged -o build/allure-report
+./gradlew :web:installBrowsers -PplaywrightBrowsers=chromium -PplaywrightWithDeps=true
+bash ci/e2e-ci.sh
+E2E_TEST_TASKS="test :web:browserAcceptance" bash ci/e2e-ci.sh
+E2E_RESULTS_DIR=build/custom-results bash ci/e2e-ci.sh
 ```
 
-or programmatically: `AllureMerger.merge(outDir, List.of(shardDirs...))` /
-`java -cp ... dev.e2e.allure.AllureMerger <out> <dir>...`.
+`E2E_TEST_TASKS` is a whitespace-separated list of Gradle tasks; further arguments are passed as literal arguments to the test invocation. `E2E_RESULTS_DIR` may be absolute or relative to the checkout. It is passed as `e2e.results.directory` so all selected modules write to one root.
 
-The merger validates attachment references, namespaces attachment payloads
-per shard (no filename collisions), refuses duplicate result UUIDs (no
-overwrite/double-count), and preserves `e2e.node`/`e2e.shard` labels so
-per-node source attribution survives the merge. Node identity comes from
-`e2e.node.name` / `E2E_NODE_NAME` / `CI_NODE_NAME` / hostname.
+After tests, the script always invokes `:allure:allureReport`. Raw shards remain unchanged; validated merged results are written to `allure/build/merged-allure-results`, and HTML to `allure/build/allure-report`. A failing test retains its original exit code even if report generation also fails. A report failure after passing tests also fails the script.
+
+[The example workflow](github-actions.yml) demonstrates this shell entrypoint. The active backend workflow provides the full browser matrix, always-on archives, bounded dependency provisioning, and selection of each node's latest available artifact after selective CI reruns.
+
+Use [JUnitLauncher](../junit/README.md) for explicit whole-case retries and zero-selection errors, [Core privacy configuration](../core/README.md) for declared environment secrets, and [Allure reporting](../allure/README.md) for raw-file filtering and shard merging. Previous alternative API/configuration names are superseded by these public APIs.

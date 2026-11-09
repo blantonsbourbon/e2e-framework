@@ -1,83 +1,70 @@
-import java.nio.file.Paths
+configurations {
+    allureCommandline {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
 
 dependencies {
     api project(':core')
     api project(':junit')
-    // Official Allure JUnit integration: allure-junit5 brings the Jupiter
-    // extension (report entries) and allure-junit-platform brings the
-    // TestExecutionListener that drives AllureLifecycle and writes the
-    // standard *-result.json / *-container.json files.
-    api libs.allure.junit5
-    // E2eAllureTestExecutionListener implements the platform listener SPI.
-    api libs.junit.platform.launcher
-
-    testImplementation libs.junit.platform.launcher
+    api libs.allure.java.commons
+    runtimeOnly libs.allure.junit5
+    implementation libs.junit.platform.launcher
+    implementation libs.jackson.databind
+    allureCommandline "io.qameta.allure:allure-commandline:${libs.versions.allure.cli.get()}@zip"
 }
 
-// Pinned Allure commandline distribution used to generate the HTML report in
-// tests (and by consumers' CI). Resolved as a zip from Maven Central.
-configurations {
-    allureCli
+// Resolve and unpack the pinned distribution; no shell, installed CLI or third-language bridge.
+def cliDirectory = layout.buildDirectory.dir('allure-cli')
+def unpackAllure = tasks.register('unpackAllure', Sync) {
+    from({ zipTree(configurations.allureCommandline.singleFile) })
+    into cliDirectory
 }
 
-dependencies {
-    allureCli "io.qameta.allure:allure-commandline:${libs.versions.allure.commandline.get()}@zip"
-}
-
-def allureCliHome = layout.buildDirectory.dir('allure-cli')
-
-tasks.register('prepareAllureCli', Copy) {
-    from(zipTree(configurations.allureCli.singleFile)) {
-        exclude '*/.DS_Store'
+def resultsRoot = provider { rootProject.file(providers.gradleProperty('allureResults').getOrElse('build/allure-results')) }
+def mergedDirectory = layout.buildDirectory.dir('merged-allure-results')
+def mergeAllureResults = tasks.register('mergeAllureResults', JavaExec) {
+    group = 'verification'
+    description = 'Validate and merge a closed set of Allure shards without overwriting distinct attempts.'
+    dependsOn tasks.named('classes')
+    mainClass = 'dev.e2e.allure.ResultShardMerger'
+    classpath = sourceSets.main.runtimeClasspath
+    inputs.dir(resultsRoot).optional()
+    outputs.dir(mergedDirectory)
+    doFirst {
+        def merged = mergedDirectory.get().asFile
+        def shards = fileTree(resultsRoot.get()).matching {
+            include '**/*-result.json', '**/*-container.json'
+        }.files.findAll { !it.toPath().startsWith(merged.toPath()) }
+            .collect { it.parentFile }.unique().sort()
+        if (shards.empty) throw new GradleException("No Allure results under ${resultsRoot.get()}")
+        // The merger publishes only to an absent directory; this task owns this build output.
+        delete merged
+        args = [merged.absolutePath] + shards.collect { it.absolutePath }
     }
-    into(allureCliHome)
+}
+
+tasks.register('allureReport', JavaExec) {
+    group = 'verification'
+    description = 'Generate HTML from validated merged Allure shards, even after a failed test task.'
+    dependsOn unpackAllure, mergeAllureResults
+    mainClass = 'io.qameta.allure.CommandLine'
+    classpath = files(provider {
+        fileTree(cliDirectory.get().asFile).matching { include '**/lib/*.jar' }.files + new File(cliDirectory.get().asFile, "allure-${libs.versions.allure.cli.get()}/lib/config")
+    })
+    inputs.dir(mergedDirectory)
+    outputs.dir(layout.buildDirectory.dir('allure-report'))
+    doFirst {
+        def cliHome = new File(cliDirectory.get().asFile, "allure-${libs.versions.allure.cli.get()}")
+        environment 'APP_HOME', cliHome.absolutePath
+        args = ['generate', '--clean', '--output', layout.buildDirectory.dir('allure-report').get().asFile.absolutePath,
+            mergedDirectory.get().asFile.absolutePath]
+    }
 }
 
 tasks.named('test') {
-    dependsOn 'prepareAllureCli'
-    systemProperty 'e2e.allure.cli.home', allureCliHome.get().asFile.absolutePath
-    // Fixture classes contain intentionally failing/skipped cases; they are
-    // executed through the JUnit Platform by the module's own tests.
-    filter {
-        excludeTestsMatching 'dev.e2e.allure.fixtures.*'
-    }
-}
-
-// Merges per-shard Allure result directories into one report-ready directory
-// (acceptance A14). Shards are the <results.allure-directory>/<run-uuid>
-// directories each execution node produces.
-//
-//   ./gradlew :allure:mergeResults \
-//       -Pallure.merge.out=build/allure-results-merged \
-//       -Pallure.merge.inputs=build/allure-results/<uuid1>,build/allure-results/<uuid2>
-//
-// Paths are resolved against the repository root. The merged directory is
-// then consumed by `allure generate` (see ci/e2e-ci.sh).
-def mergeOutProp = (project.findProperty('allure.merge.out')
-        ?: 'build/allure-results-merged').toString()
-def mergeOutDir = Paths.get(mergeOutProp).isAbsolute()
-        ? Paths.get(mergeOutProp).toAbsolutePath().toString()
-        : Paths.get(rootDir.absolutePath).resolve(mergeOutProp).toAbsolutePath().toString()
-def mergeInputDirs = (project.findProperty('allure.merge.inputs') ?: '')
-        .toString().split(',')
-        .collect { it.trim() }
-        .findAll { !it.isEmpty() }
-        .collect {
-            def p = Paths.get(it)
-            (p.isAbsolute() ? p : Paths.get(rootDir.absolutePath).resolve(p)).toAbsolutePath().toString()
-        }
-
-tasks.register('mergeResults', JavaExec) {
-    group = 'reporting'
-    description = 'Merges Allure shard result dirs into a single results directory.'
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'dev.e2e.allure.AllureMerger'
-    args = [mergeOutDir] + mergeInputDirs
-    doFirst {
-        if (mergeInputDirs.isEmpty()) {
-            throw new GradleException(
-                    'allure.merge.inputs is empty — pass '
-                            + '-Pallure.merge.inputs=dir1,dir2,...)')
-        }
-    }
+    dependsOn unpackAllure
+    systemProperty 'e2e.allure.cli.home', cliDirectory.map { new File(it.asFile, "allure-${libs.versions.allure.cli.get()}").absolutePath }.get()
 }

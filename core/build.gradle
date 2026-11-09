@@ -1,1 +1,1 @@
-// core is the dependency-free foundation: no module or third-party framework deps.
+// Core intentionally has no production dependencies.

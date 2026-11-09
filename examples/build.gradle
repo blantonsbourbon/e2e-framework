@@ -1,63 +1,93 @@
+// Consumer examples are JUnit test sources, not a standalone application.
 dependencies {
-    implementation project(':core')
-    implementation project(':junit')
-    implementation project(':web')
-    implementation project(':desktop')
-    implementation project(':allure')
-}
-
-// Extracted Allure commandline distribution produced by :allure:prepareAllureCli.
-def allureCliHome = project(':allure').layout.buildDirectory.dir('allure-cli')
-
-def webSliceResultsDir = layout.buildDirectory.dir('web-slice/allure-results')
-def webSliceReportDir = layout.buildDirectory.dir('web-slice/allure-report')
-
-// Browser matrix (acceptance A2): comma-separated engines the slice's
-// WebBrowserMatrixCases parameterized smoke must genuinely pass on.
-// Override per node with -Pe2e.web.browsers=chromium or the
-// E2E_WEB_MATRIX_BROWSERS environment variable; default certifies all three.
-def webMatrixBrowsers = System.getenv('E2E_WEB_MATRIX_BROWSERS')
-        ?: (project.findProperty('e2e.web.browsers')?.toString()
-                ?: 'chromium,firefox,webkit')
-
-// Web end-to-end slice (ticket #6): runs the dev.e2e.examples.slice fixture
-// cases — including the deliberately failing one — in real Chromium. The
-// deliberate failure must not fail the build, so ignoreFailures is set; the
-// WebSliceReportVerificationTest in the regular `test` task is what asserts
-// the Allure results and generated HTML report are correct.
-tasks.register('webSliceTest', Test) {
-    group = 'verification'
-    description = 'Runs the web slice @E2eCase fixtures (pass + deliberate fail) in real Chromium.'
-    dependsOn testClasses
-    testClassesDirs = sourceSets.test.output.classesDirs
-    classpath = sourceSets.test.runtimeClasspath
-    scanForTestClasses = false
-    useJUnitPlatform()
-    filter {
-        includeTestsMatching 'dev.e2e.examples.slice.*'
-    }
-    ignoreFailures = true
-    // Isolated shard root: E2eAllure publishes <dir>/<run-uuid> to the
-    // official adapter via allure.results.directory.
-    systemProperty 'e2e.results.allure-directory',
-            webSliceResultsDir.get().asFile.absolutePath
-    systemProperty 'e2e.web.matrix.browsers', webMatrixBrowsers
-    doFirst {
-        // Fresh shard per run so the verifier sees exactly one run's results.
-        delete webSliceResultsDir, webSliceReportDir
-    }
+    testImplementation project(':junit')
+    testImplementation project(':web')
+    testImplementation project(':allure')
+    testImplementation libs.junit.platform.launcher
+    testImplementation libs.jackson.databind
 }
 
 tasks.named('test') {
-    // Slice fixtures are executed by webSliceTest, never directly here.
-    filter {
-        excludeTestsMatching 'dev.e2e.examples.slice.*'
+    dependsOn ':allure:unpackAllure'
+    // Nested fixtures contain intentional failures; only their outer launcher tests discover them.
+    exclude '**/*$*'
+    systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
+}
+
+// Opt-in native acceptance stays off the default Web test runtime classpath.
+sourceSets {
+    webFixtureSupport {}
+    test {
+        compileClasspath += sourceSets.webFixtureSupport.output
+        runtimeClasspath += sourceSets.webFixtureSupport.output
     }
-    // The verification test generates the HTML report with the pinned CLI.
-    dependsOn ':allure:prepareAllureCli', 'webSliceTest'
-    systemProperty 'e2e.allure.cli.home',
-            allureCliHome.get().asFile.absolutePath
-    // The report verifier asserts one result per enabled matrix engine; it
-    // must resolve the same engine list the slice task ran with.
-    systemProperty 'e2e.web.matrix.browsers', webMatrixBrowsers
+    fixtureSupport {}
+    crossAcceptance {
+        compileClasspath += sourceSets.fixtureSupport.output + sourceSets.webFixtureSupport.output
+        runtimeClasspath += sourceSets.fixtureSupport.output + sourceSets.webFixtureSupport.output
+    }
+    desktopAcceptance {
+        compileClasspath += sourceSets.fixtureSupport.output
+        runtimeClasspath += sourceSets.fixtureSupport.output
+    }
+}
+configurations {
+    webFixtureSupportImplementation.extendsFrom testImplementation
+    webFixtureSupportRuntimeOnly.extendsFrom testRuntimeOnly
+    crossAcceptanceImplementation.extendsFrom fixtureSupportImplementation
+    crossAcceptanceRuntimeOnly.extendsFrom fixtureSupportRuntimeOnly
+    fixtureSupportImplementation.extendsFrom testImplementation
+    fixtureSupportRuntimeOnly.extendsFrom testRuntimeOnly
+    desktopAcceptanceImplementation.extendsFrom fixtureSupportImplementation
+    desktopAcceptanceRuntimeOnly.extendsFrom fixtureSupportRuntimeOnly
+}
+dependencies {
+    fixtureSupportImplementation project(':desktop')
+}
+tasks.register('desktopAcceptance', Test) {
+    dependsOn ':allure:unpackAllure'
+    description = 'Run native Windows fixture acceptance; unsupported selected environments fail.'
+    group = 'verification'
+    testClassesDirs = sourceSets.desktopAcceptance.output.classesDirs
+    classpath = sourceSets.desktopAcceptance.runtimeClasspath
+    useJUnitPlatform { includeTags 'desktop' }
+    maxParallelForks = 1
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    systemProperty 'e2e.run.target', 'desktop'
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
+}
+
+// Both production providers preflight before the first Web action. The Desktop lease spans the whole case.
+tasks.register('crossAcceptance', Test) {
+    dependsOn ':allure:unpackAllure'
+    description = 'Run Web -> native Windows order import as one Allure case; unsupported selection fails.'
+    group = 'verification'
+    testClassesDirs = sourceSets.crossAcceptance.output.classesDirs
+    classpath = sourceSets.crossAcceptance.runtimeClasspath
+    useJUnitPlatform { includeTags 'cross-acceptance' }
+    maxParallelForks = 1
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'false'
+    systemProperty 'e2e.run.target', 'cross_platform'
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
+}
+
+// Expected child-process failures are asserted by the outer consumer contract.
+sourceSets { ciContract {} }
+configurations {
+    ciContractImplementation.extendsFrom testImplementation
+    ciContractRuntimeOnly.extendsFrom testRuntimeOnly
+}
+tasks.register('ciFailureContract', Test) {
+    description = 'Verify production launcher failure/empty-selection exits and post-failure Allure HTML.'
+    group = 'verification'
+    dependsOn ':allure:unpackAllure'
+    testClassesDirs = sourceSets.ciContract.output.classesDirs
+    classpath = sourceSets.ciContract.runtimeClasspath
+    systemProperty 'e2e.ci.classpath', sourceSets.ciContract.runtimeClasspath.asPath
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath
 }

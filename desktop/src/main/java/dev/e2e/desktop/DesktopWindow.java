@@ -1,267 +1,75 @@
 package dev.e2e.desktop;
 
-import dev.e2e.core.budget.BudgetExceededException;
-import dev.e2e.core.budget.TimeoutBudget;
-import dev.e2e.core.error.DriverOperationError;
-import dev.e2e.core.error.LocatorTimeoutError;
-import dev.e2e.desktop.json.Json;
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.e2e.core.*;
+import java.util.*;
 
-import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-
-/**
- * Window scope: the unit every element query and action is bounded by.
- * All observations go through {@code snapshot --app <app> --window-id <id>},
- * so controls with identical names in sibling windows or other apps can
- * never be selected by accident.
- *
- * <p>Locators created here ({@link Locator#byName}, {@link Locator#byRole},
- * {@link Locator#byAutomationId}, …) hold only query conditions; every
- * interaction re-resolves them against a fresh snapshot. Snapshot refs are
- * short-lived handles carried by {@link UiElement} — they are never accepted
- * as locators.
- */
+/** An exact window within one process instance, independent of its mutable title. */
 public final class DesktopWindow {
-
-    /** Default pause between resolution/observation attempts. */
-    static final Duration POLL_INTERVAL = Duration.ofMillis(100);
-
-    private final DesktopApp app;
-    private final String windowId;
-    private final String title;
-
-    DesktopWindow(DesktopApp app, String windowId, String title) {
-        this.app = app;
-        this.windowId = windowId;
-        this.title = title;
+    private final DesktopSession session;
+    private final DesktopApplication application;
+    private final String id;
+    private final Integer maxDepth;
+    DesktopWindow(DesktopSession session, DesktopApplication application, String id) {
+        this(session, application, id, null);
     }
-
-    public DesktopApp app() {
-        return app;
+    private DesktopWindow(DesktopSession session, DesktopApplication application, String id, Integer maxDepth) {
+        this.session = session; this.application = application; this.id = id; this.maxDepth = maxDepth;
     }
-
-    /** Exact {@code list-windows} id this scope is bound to. */
-    public String windowId() {
-        return windowId;
+    /** Returns a query view with a native depth cap. Truncated observations always fail closed. */
+    public DesktopWindow withMaxDepth(int depth) {
+        if (depth < 1 || depth > 50) throw new IllegalArgumentException("Observation depth must be between 1 and 50");
+        return new DesktopWindow(session, application, id, depth);
     }
-
-    /** Title captured when the scope was bound; may be stale after renames. */
-    public String title() {
-        return title;
+    public String id() { return id; }
+    public DesktopApplication application() { return application; }
+    public DesktopLocator locator(DesktopQuery query) { return new DesktopLocator(this, List.of(Objects.requireNonNull(query))); }
+    DesktopSession session() { return session; }
+    JsonNode snapshot(TimeoutBudget budget) {
+        List<String> args = new ArrayList<>(List.of("--app", application.name(), "--window-id", id,
+                "--timeout-ms", Long.toString(Math.max(1, budget.requireRemaining("snapshot").toMillis()))));
+        if (maxDepth != null) args.addAll(List.of("--max-depth", maxDepth.toString()));
+        JsonNode data = session.execute("snapshot", args, budget);
+        if (!id.equals(data.path("window").path("id").asText()) || !application.identityMatches(data.path("window")))
+            throw new DesktopStaleReferenceException("Snapshot window/process identity changed", null, "STALE_WINDOW", Map.of("windowId", id));
+        String snapshotId = DesktopSession.requiredText(data, "snapshot_id");
+        if (!application.name().equals(DesktopSession.requiredText(data, "app")))
+            throw new DriverProtocolException("Snapshot belongs to another application");
+        if (!data.path("complete").isBoolean() || !data.path("tree").isObject()
+                || data.has("identity_unproven") && !data.path("identity_unproven").isBoolean())
+            throw new DriverProtocolException("Invalid snapshot shape");
+        if (!data.path("complete").booleanValue() || truncated(data.path("tree")))
+            throw new DesktopObservationIncompleteException("Desktop snapshot is incomplete", null, Map.of("windowId", id));
+        if (data.path("identity_unproven").asBoolean())
+            throw new LocatorAmbiguityException("Snapshot cannot prove unique element identities", null,
+                    "AMBIGUOUS_TARGET", Map.of("kind", "identity_not_unique", "windowId", id));
+        validateTree(data.path("tree"), snapshotId);
+        return data;
     }
-
-    @Override
-    public String toString() {
-        return "DesktopWindow[app=" + app.name() + ", window=" + windowId
-                + (title == null ? "" : " '" + title + "'") + "]";
-    }
-
-    // ---------- observation ----------
-
-    /**
-     * Takes one fresh snapshot of this window. The returned {@link Snapshot}
-     * may be incomplete ({@code complete: false}); use
-     * {@link Locator}/{@link #expect} paths or {@link Snapshot#requireComplete()}
-     * when absence must be meaningful.
-     */
-    public Snapshot snapshot() {
-        return snapshot(actionBudget());
-    }
-
-    public Snapshot snapshot(TimeoutBudget budget) {
-        return observe(budget, false);
-    }
-
-    /**
-     * Fresh complete snapshot used by resolution: retries only failures the
-     * protocol marks {@code not_delivered}+{@code safe}, maps CLI error codes
-     * to typed errors, and rejects incomplete observations distinctly.
-     */
-    Snapshot observe(TimeoutBudget budget) {
-        return observe(budget, true);
-    }
-
-    private Snapshot observe(TimeoutBudget budget, boolean requireComplete) {
-        String scope = "snapshot window '" + windowId + "' of app '" + app.name() + "'";
-        while (true) {
-            checkBudget(budget, scope);
-            CommandResult result;
-            try {
-                result = app.client().execute(snapshotArgs(), budget);
-            } catch (DriverOperationError e) {
-                if (DesktopErrors.safelyRetryable(e)
-                        || DesktopErrors.budgetBoundTimeout(e)) {
-                    await(budget, scope);
-                    continue;
-                }
-                throw DesktopErrors.map(e, scope);
-            }
-            Snapshot snapshot = new Snapshot(result.data());
-            if (requireComplete) {
-                snapshot.requireComplete();
-            }
-            return snapshot;
+    private static void validateTree(JsonNode node, String snapshotId) {
+        DesktopSession.requiredText(node, "role");
+        if (node.has("children") && !node.path("children").isArray())
+            throw new DriverProtocolException("Snapshot children must be an array");
+        if (node.has("ref_id") && !node.path("ref_id").isNull()) {
+            String ref = DesktopSession.requiredText(node, "ref_id");
+            if (!ref.matches("@" + java.util.regex.Pattern.quote(snapshotId) + ":e[0-9]+"))
+                throw new DriverProtocolException("Snapshot ref does not belong to this observation");
         }
-    }
-
-    private List<String> snapshotArgs() {
-        List<String> args = new ArrayList<>(List.of(
-                "snapshot", "--app", app.name(), "--window-id", windowId));
-        return args;
-    }
-
-    // ---------- locators & assertions ----------
-
-    /** Locator matching any element carrying the given automation/native id. */
-    public Locator byAutomationId(String automationId) {
-        return Locator.byAutomationId(this, automationId);
-    }
-
-    /** Locator matching elements of the given role (e.g. {@code "button"}). */
-    public Locator byRole(String role) {
-        return Locator.byRole(this, role);
-    }
-
-    /** Locator matching elements by accessible name. */
-    public Locator byName(String name) {
-        return Locator.byName(this, name);
-    }
-
-    /** Locator matching elements by role AND accessible name. */
-    public Locator byRoleAndName(String role, String name) {
-        return Locator.byRoleAndName(this, role, name);
-    }
-
-    /** Starts an unconstrained locator to be narrowed with {@code with*} calls. */
-    public Locator locator() {
-        return Locator.any(this);
-    }
-
-    /** Polling assertions bound to this window's locators. */
-    public Expectation expect(Locator locator) {
-        return new Expectation(locator);
-    }
-
-    /** Polling assertions bound to a single resolved element handle. */
-    public Expectation expect(UiElement element) {
-        return new Expectation(element);
-    }
-
-    // ---------- window operations ----------
-
-    /** Brings this window to the front; verifies OS focus report. */
-    public ActionResult focus() {
-        return windowOp("focus-window");
-    }
-
-    public ActionResult resize(int width, int height) {
-        return windowOp("resize-window", "--width", String.valueOf(width),
-                "--height", String.valueOf(height));
-    }
-
-    public ActionResult move(int x, int y) {
-        return windowOp("move-window", "--x", String.valueOf(x),
-                "--y", String.valueOf(y));
-    }
-
-    public ActionResult minimize() {
-        return windowOp("minimize");
-    }
-
-    public ActionResult maximize() {
-        return windowOp("maximize");
-    }
-
-    public ActionResult restore() {
-        return windowOp("restore");
-    }
-
-    private ActionResult windowOp(String command, String... extra) {
-        List<String> args = new ArrayList<>(List.of(command,
-                "--app", app.name(), "--window-id", windowId));
-        args.addAll(List.of(extra));
-        try {
-            CommandResult result = app.client().execute(args, actionBudget());
-            return ActionResult.parse(result.data());
-        } catch (DriverOperationError e) {
-            throw DesktopErrors.map(e, command + " " + windowId);
+        if (node.has("native_id") && !node.path("native_id").isNull()) {
+            DesktopSession.requiredText(node.path("native_id"), "kind");
+            DesktopSession.requiredText(node.path("native_id"), "value");
         }
+        for (JsonNode child : node.path("children")) validateTree(child, snapshotId);
     }
-
-    // ---------- shared internals ----------
-
-    /**
-     * Default budget for actions and observations issued through this
-     * window: {@code min(case remaining, timeouts.action)} for case-bound
-     * sessions, the per-call timeout cap for standalone use.
-     */
-    TimeoutBudget actionBudget() {
-        return app.budgets().action().get();
-    }
-
-    /**
-     * Default budget for {@link Expectation} polling:
-     * {@code min(case remaining, timeouts.assertion)} — assertions get their
-     * own configured cap, nested inside the remaining case budget.
-     */
-    TimeoutBudget assertionBudget() {
-        return app.budgets().assertion().get();
-    }
-
-    /**
-     * Package-private facade for element actions: assembles
-     * {@code command <refId> extraArgs...} and executes it through this
-     * window's app client under {@code budget}. Callers own retry policy and
-     * {@link ActionResult} parsing/error mapping.
-     */
-    CommandResult executeRefAction(String command, String refId,
-                                   List<String> extraArgs, TimeoutBudget budget) {
-        List<String> args = new ArrayList<>();
-        args.add(command);
-        args.add(refId);
-        args.addAll(extraArgs);
-        return app.client().execute(args, budget);
-    }
-
-    static void checkBudget(TimeoutBudget budget, String scope) {
-        try {
-            budget.checkActive();
-        } catch (BudgetExceededException e) {
-            throw budgetError(budget, scope, e);
+    private static boolean truncated(JsonNode node) {
+        if (node.path("subtree_truncated").asBoolean()) return true;
+        if (node.has("children_count")) {
+            JsonNode count = node.path("children_count");
+            if (!count.isIntegralNumber() || !count.canConvertToLong() || count.longValue() < 0)
+                throw new DriverProtocolException("Invalid snapshot children_count");
+            if (count.longValue() > node.path("children").size()) return true;
         }
-    }
-
-    static void await(TimeoutBudget budget, String scope) {
-        try {
-            budget.await(POLL_INTERVAL);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new LocatorTimeoutError(scope + ": interrupted while waiting",
-                    e, "INTERRUPTED", Map.of("scope", scope));
-        } catch (BudgetExceededException e) {
-            throw budgetError(budget, scope, e);
-        }
-    }
-
-    private static LocatorTimeoutError budgetError(TimeoutBudget budget, String scope,
-                                                   BudgetExceededException e) {
-        return new LocatorTimeoutError(
-                scope + ": budget exhausted (" + budget.cap() + ")",
-                e, "BUDGET_EXHAUSTED",
-                Map.of("scope", scope, "budget", String.valueOf(budget.cap())));
-    }
-
-    /** Extracts the {@code value}/{@code text}/{@code states} read for assertions. */
-    static Object readProperty(Map<String, Object> data, String property) {
-        Object v = data.get("value");
-        if (v == null) {
-            v = data.get("property_value");
-        }
-        if (v == null) {
-            v = data.get("result");
-        }
-        return v;
+        for (JsonNode child : node.path("children")) if (truncated(child)) return true;
+        return false;
     }
 }

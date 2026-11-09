@@ -1,7 +1,8 @@
 # E2E Desktop Fixture (Windows)
 
-Small, deterministic WinForms test application that exposes a stable UIA
-tree for the framework's desktop acceptance cases (ticket #11, spec A5–A7).
+Additional WinForms test application retained from the parallel implementation.
+The delivered native acceptance tasks use the [WPF fixture](../windows/README.md);
+this application's real UIA behavior remains to be verified on an interactive node.
 It replaces Notepad/Calculator: control identity does not depend on OS
 version naming, the app is controllable, and it is trivially resettable.
 
@@ -33,7 +34,7 @@ prevent cross-window operation), `SecondMarker`, `CloseSecondButton`.
 > **AutomationId note.** WinForms surfaces `Control.Name` as the UIA
 > AutomationId through the MSAA→UIA proxy. This is stable across Windows
 > versions for explicitly named controls. Role+name locators are the
-> documented fallback and are what the Linux fake exercises as primary;
+> available fallback conditions;
 > verify AutomationId resolution on the real node before locking the
 > capability support table (spec: 能力支持表只记录实际通过的控件类型).
 
@@ -69,10 +70,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe `
   `DetailField` empty, `DetailsPanel` hidden, `AgreeCheck` unchecked,
   `ChoiceCombo` = "A", `LogArea` empty, `SaveButton` text = "Save".
 
-## Linux verification path
+## Framework usage and verification
 
-The same UIA tree is modeled as JSON for `FakeAgentDesktopUi`
-(`desktop/src/test/resources/fake-desktop/e2edesktopfixture.json`) so the
-identical `@E2eCase` code paths run on Linux CI. Keeping this file and that
-JSON in sync is part of fixture maintenance; divergence is caught when the
-Windows-node acceptance run executes the same cases against this exe.
+Use the current typed Desktop API as shown in [desktop-testing.md](../../docs/desktop-testing.md).
+The Windows Web CI job compiles this application with the built-in .NET Framework compiler
+and archives the executable. Compilation does not certify native UIA behavior. Record control
+support only after exercising this executable with the real pinned driver on an interactive node.

@@ -12,8 +12,7 @@ namespace E2eDesktopFixture
     /// Notepad/Calculator and does not depend on OS-version-specific control
     /// naming.
     ///
-    /// UIA identity contract (mirrored by the fake driver model in
-    /// desktop/src/test/resources/fake-desktop/e2edesktopfixture.json):
+    /// UIA identity contract for manual native verification:
     ///   - UIA AutomationId == Control.Name (stable ids below, e.g. "SaveButton")
     ///   - UIA Name == Text / AccessibleName (e.g. "Save", "E2E Fixture")
     ///

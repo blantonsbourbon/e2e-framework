@@ -1,56 +1,33 @@
-# Example CI pipeline for the E2E framework (acceptance A17).
-#
-# Semantics demonstrated here:
-#   * a failing test case fails the job (non-zero exit from e2e-ci.sh);
-#   * raw Allure shard results + merged results + HTML report are uploaded
-#     with `if: always()` — i.e. also when tests fail;
-#   * report generation happens inside e2e-ci.sh and can never flip the
-#     test exit status.
-#
-# Adjust E2E_RESULTS_DIR to wherever your test tasks write shards
-# (e2e.results.allure-directory / -Pe2e.results.allure-directory).
-name: e2e
-
-on:
-  push:
-  pull_request:
-
+# Optional single-node example. The active matrix is .github/workflows/backend.yml.
+name: e2e-shell-example
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      E2E_TIMEOUT_CLEANUP: PT30S
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.2.0
         with:
           distribution: temurin
-          java-version: '21'
-
-      # Runs the suite, merges shards and generates the HTML report.
-      # Exits non-zero when any test fails — the job correctly fails.
-      - name: Run E2E suite and generate report
-        env:
-          E2E_RESULTS_DIR: build/allure-results
-          E2E_MERGED_DIR: build/allure-results-merged
-          E2E_REPORT_DIR: build/allure-report
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6.4.1
+      - name: Provision Chromium
+        run: ./gradlew --no-daemon :web:installBrowsers -PplaywrightBrowsers=chromium -PplaywrightWithDeps=true
+      - name: Run selected suite and generate diagnostics
         run: bash ci/e2e-ci.sh
-
-      # Raw per-shard results — the unmodified framework output, archivable
-      # even when the suite failed.
-      - name: Archive raw Allure results
+      - name: Archive raw and merged results plus HTML
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
-          name: allure-raw-results
+          name: shell-example-results
           path: |
-            build/allure-results
-            build/allure-results-merged
-          if-no-files-found: warn
-
-      - name: Archive HTML report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: allure-report
-          path: build/allure-report
+            build/allure-results/
+            allure/build/merged-allure-results/
+            allure/build/allure-report/
           if-no-files-found: warn

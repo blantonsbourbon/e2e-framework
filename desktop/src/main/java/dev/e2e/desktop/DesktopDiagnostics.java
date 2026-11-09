@@ -1,256 +1,114 @@
 package dev.e2e.desktop;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Deque;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.e2e.core.*;
+import java.nio.file.*;
+import java.util.*;
 
-/**
- * Bounded, per-client diagnostics journal for the agent-desktop CLI: an
- * action summary (every command the client attempted, with outcome), the
- * last non-empty stderr tail, and the most recent UIA snapshot per window.
- *
- * <p>{@link DesktopFailureEvidence} renders this journal into case evidence
- * when a case fails — the desktop counterpart of the URL/console/screenshot
- * bundle {@code WebFailureEvidence} captures for web cases.
- *
- * <p>Everything here is best-effort and bounded: action entries are capped,
- * stderr is tail-truncated, snapshots are serialized once (size-capped) and
- * kept only as the latest observation per window. Argument values that can
- * carry user input or secrets ({@code set-value}/{@code type}/… payloads,
- * {@code --value}/{@code --text}/{@code --env}/… flag values) are redacted
- * before they reach the journal, so evidence capture cannot leak credentials
- * into reports (spec: 敏感参数在序列化前排除或脱敏).
- *
- * <p>All methods are synchronized; a desktop session's calls are issued from
- * the owning test thread, so contention is minimal.
- */
-public final class DesktopDiagnostics {
+/** Case-local diagnostics registered before native preflight, never creating business sessions. */
+final class DesktopDiagnostics implements CaseLifecycle {
+    private final CaseScope scope;
+    private final Privacy privacy;
+    private DesktopCli cli;
+    private String snapshot;
+    private String application;
+    private String windowId;
+    private final List<String> actions = new ArrayList<>();
+    private final List<String> stderr = new ArrayList<>();
 
-    /** Maximum retained action entries (oldest dropped first). */
-    static final int MAX_ACTIONS = 200;
-    /** Maximum retained characters of the last stderr capture. */
-    static final int MAX_STDERR_CHARS = 8 * 1024;
-    /** Maximum serialized size of one retained snapshot. */
-    static final int MAX_SNAPSHOT_CHARS = 256 * 1024;
-    /** Maximum number of distinct window snapshots retained. */
-    static final int MAX_SNAPSHOTS = 16;
-    /** Per-argument truncation for the action summary. */
-    private static final int MAX_ARG_CHARS = 120;
-
-    /** Commands whose trailing positional payloads are user input/secrets. */
-    private static final Set<String> INPUT_COMMANDS = Set.of(
-            "set-value", "type", "select", "press", "key", "key-down",
-            "key-up", "mouse-click", "mouse-move");
-
-    /**
-     * Flags whose values are safe to keep in the action summary (identifiers,
-     * enums, sizes). Every other flag value is redacted.
-     */
-    private static final Set<String> SAFE_VALUE_FLAGS = Set.of(
-            "app", "window-id", "window", "property", "direction", "amount",
-            "timeout", "cwd", "headed", "no-attach", "activate", "force",
-            "exact", "count", "first", "last", "compact", "skeleton",
-            "interactive-only", "times", "after-ms");
-
-    private final Deque<String> actions = new ArrayDeque<>();
-    private String lastStderr = "";
-    private final Map<String, String> snapshots = new LinkedHashMap<>();
-
-    public DesktopDiagnostics() {
+    private DesktopDiagnostics(CaseScope scope) {
+        this.scope = scope;
+        this.privacy = Privacy.from(scope.config());
+        scope.registerLifecycle(this);
     }
-
-    /**
-     * Records one CLI invocation attempt. {@code arguments} is the full
-     * argument list handed to {@link AgentDesktopClient#execute} (command
-     * name first); it is summarized with sensitive values redacted.
-     */
-    public synchronized void recordAction(String command,
-                                          List<String> arguments,
-                                          boolean ok, String errorCode) {
-        StringBuilder line = new StringBuilder();
-        line.append(actions.size() + 1).append(". ")
-                .append(command == null || command.isBlank() ? "?" : command)
-                .append(' ')
-                .append(summarizeArgs(arguments))
-                .append(ok ? " -> ok" : " -> FAIL")
-                .append(ok || errorCode == null || errorCode.isBlank()
-                        ? "" : "(" + errorCode + ")");
-        actions.addLast(line.toString());
-        while (actions.size() > MAX_ACTIONS) {
-            actions.removeFirst();
-        }
+    static DesktopDiagnostics install(CaseScope scope) {
+        return scope.getOrCreate(DesktopDiagnostics.class, () -> new DesktopDiagnostics(scope));
     }
+    void driver(DesktopCli driver) { cli = Objects.requireNonNull(driver); }
 
-    /** Retains the tail of one call's stderr (last non-blank wins). */
-    public synchronized void recordStderr(String stderr) {
-        if (stderr == null || stderr.isBlank()) {
-            return;
-        }
-        lastStderr = stderr.length() <= MAX_STDERR_CHARS
-                ? stderr
-                : stderr.substring(stderr.length() - MAX_STDERR_CHARS);
+    JsonNode execute(String command, List<String> arguments, TimeoutBudget budget) {
+        scope.checkActive();
+        return invoke(command, arguments, budget, false);
     }
-
-    /**
-     * Retains the latest serialized form of a {@code snapshot} result for
-     * {@code key} (conventionally {@code app/windowId}). Re-observing the
-     * same window replaces the previous entry; the map is capped at
-     * {@link #MAX_SNAPSHOTS} windows, evicting the oldest.
-     */
-    public synchronized void recordSnapshot(String key, Map<String, Object> data) {
-        if (data == null) {
-            return;
-        }
-        String json = writeJson(data);
-        if (json.length() > MAX_SNAPSHOT_CHARS) {
-            json = json.substring(0, MAX_SNAPSHOT_CHARS)
-                    + "\n... <truncated> ...\n";
-        }
-        snapshots.remove(key);
-        snapshots.put(key, json);
-        while (snapshots.size() > MAX_SNAPSHOTS) {
-            snapshots.remove(snapshots.keySet().iterator().next());
-        }
-    }
-
-    /** Human-readable action summary for the evidence attachment. */
-    public synchronized String actionSummary() {
-        if (actions.isEmpty()) {
-            return "(no agent-desktop commands recorded)\n";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String line : actions) {
-            sb.append(line).append('\n');
-        }
-        return sb.toString();
-    }
-
-    /** Last captured stderr tail, or a placeholder when none was seen. */
-    public synchronized String stderrTail() {
-        return lastStderr.isEmpty()
-                ? "(no agent-desktop stderr captured)\n" : lastStderr;
-    }
-
-    /** Latest serialized snapshot per window key ({@code app/windowId}). */
-    public synchronized Map<String, String> snapshots() {
-        return Map.copyOf(snapshots);
-    }
-
-    // ---------- argument summarization (redaction) ----------
-
-    private static String summarizeArgs(List<String> arguments) {
-        if (arguments == null || arguments.size() <= 1) {
-            return "";
-        }
-        String command = arguments.get(0);
-        boolean inputCommand = INPUT_COMMANDS.contains(command);
-        List<String> parts = new ArrayList<>();
-        for (int i = 1; i < arguments.size(); i++) {
-            String arg = arguments.get(i);
-            if (arg == null) {
-                parts.add("<null>");
-                continue;
+    private JsonNode invoke(String command, List<String> arguments, TimeoutBudget budget, boolean cleanup) {
+        try {
+            DesktopCommandResult result = cli.execute(command, arguments, budget.requireRemaining(command),
+                    cleanup ? () -> false : scope::cancelled);
+            record(actions, command + ": completed");
+            record(stderr, result.output().stderr());
+            if (command.equals("snapshot") && collect(ConfigKeys.EVIDENCE_SNAPSHOTS)) {
+                JsonNode data = result.data();
+                snapshot = privacy.redact(data.toString()); // Retain even a partial observation for diagnosis.
             }
-            if (arg.startsWith("--")) {
-                String flag = arg.substring(2);
-                parts.add("--" + flag);
-                // A following non-flag token is this flag's value.
-                if (i + 1 < arguments.size()
-                        && arguments.get(i + 1) != null
-                        && !arguments.get(i + 1).startsWith("-")) {
-                    String value = arguments.get(++i);
-                    parts.add(SAFE_VALUE_FLAGS.contains(flag)
-                            ? truncate(value) : "<redacted>");
-                }
-                continue;
-            }
-            // Positional argument: refs (@snap:eN) and plain operands stay;
-            // input payloads of value/key commands are redacted.
-            if (inputCommand && !(arg.startsWith("@") || arg.matches("-?\\d+"))) {
-                parts.add("<redacted>");
-            } else {
-                parts.add(truncate(arg));
-            }
-        }
-        return String.join(" ", parts);
-    }
-
-    private static String truncate(String s) {
-        if (s == null) {
-            return "";
-        }
-        String flat = s.replace('\n', ' ').replace('\r', ' ');
-        return flat.length() <= MAX_ARG_CHARS
-                ? flat : flat.substring(0, MAX_ARG_CHARS) + "…";
-    }
-
-    // ---------- minimal JSON writer (snapshot serialization) ----------
-
-    private static String writeJson(Object value) {
-        StringBuilder sb = new StringBuilder(4096);
-        writeValue(sb, value);
-        return sb.toString();
-    }
-
-    private static void writeValue(StringBuilder sb, Object value) {
-        if (value == null) {
-            sb.append("null");
-        } else if (value instanceof String s) {
-            writeString(sb, s);
-        } else if (value instanceof Number || value instanceof Boolean) {
-            sb.append(value);
-        } else if (value instanceof Map<?, ?> map) {
-            sb.append('{');
-            boolean first = true;
-            for (Map.Entry<?, ?> e : map.entrySet()) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                writeString(sb, String.valueOf(e.getKey()));
-                sb.append(':');
-                writeValue(sb, e.getValue());
-            }
-            sb.append('}');
-        } else if (value instanceof Iterable<?> iterable) {
-            sb.append('[');
-            boolean first = true;
-            for (Object item : iterable) {
-                if (!first) {
-                    sb.append(',');
-                }
-                first = false;
-                writeValue(sb, item);
-            }
-            sb.append(']');
-        } else {
-            writeString(sb, String.valueOf(value));
-        }
-    }
-
-    private static void writeString(StringBuilder sb, String s) {
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                default -> {
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
+            if (command.equals("snapshot") && collect(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
+                int appFlag = arguments.indexOf("--app"), windowFlag = arguments.indexOf("--window-id");
+                if (appFlag >= 0 && windowFlag >= 0) {
+                    application = arguments.get(appFlag + 1);
+                    windowId = arguments.get(windowFlag + 1);
                 }
             }
+            return result.data();
+        } catch (RuntimeException | Error failure) {
+            record(actions, command + ": " + failure.getClass().getSimpleName());
+            if (failure instanceof FrameworkFailure diagnostic) record(stderr, diagnostic.context().get("stderr"));
+            throw failure;
+        } finally {
+            // execute() validates version lazily before the requested command; retain it even when
+            // later status/schema/permission checks fail, without another native invocation.
+            cli.verifiedVersion().ifPresent(identity -> {
+                scope.recordRuntimeFact("desktop.binary.version", identity.version());
+                scope.recordRuntimeFact("desktop.binary.target", identity.target());
+                scope.recordRuntimeFact("desktop.binary.os", identity.os());
+                cli.verifiedProtocolVersion().ifPresent(value -> scope.recordRuntimeFact("desktop.protocol.version", value));
+            });
         }
-        sb.append('"');
+    }
+    private boolean collect(ConfigKey<Boolean> kind) {
+        return scope.config().get(ConfigKeys.EVIDENCE_POLICY) != EvidencePolicy.NONE && scope.config().get(kind)
+            && (kind != ConfigKeys.EVIDENCE_SCREENSHOTS || !privacy.sensitive());
+    }
+    private void record(List<String> buffer, String value) {
+        if (!collect(ConfigKeys.EVIDENCE_LOGS) || value == null || value.isEmpty()) return;
+        if (buffer.size() == 256) buffer.remove(0);
+        value = privacy.redact(value);
+        buffer.add(value.substring(0, Math.min(value.length(), 4096)));
+    }
+    @Override public void beforeCleanup(CaseScope owner, Throwable failure, TimeoutBudget budget, EvidenceSink sink) {
+        scope.checkOwner();
+        EvidencePolicy policy = scope.config().get(ConfigKeys.EVIDENCE_POLICY);
+        if (policy == EvidencePolicy.NONE || policy == EvidencePolicy.FAILURE_ONLY && failure == null) return;
+        List<Throwable> failures = new ArrayList<>();
+        if (snapshot != null && collect(ConfigKeys.EVIDENCE_SNAPSHOTS)) EvidenceCapture.attempt(failures, budget, "desktop UIA snapshot", () ->
+            materialize(sink, "Desktop UIA snapshot", "application/json", "json", path -> Files.writeString(path, snapshot)));
+        if (collect(ConfigKeys.EVIDENCE_LOGS)) {
+            EvidenceCapture.attempt(failures, budget, "desktop action summary", () -> materialize(sink, "Desktop action summary", "text/plain", "txt",
+                path -> Files.writeString(path, String.join(System.lineSeparator(), actions))));
+            EvidenceCapture.attempt(failures, budget, "desktop driver stderr", () -> materialize(sink, "Desktop driver stderr", "text/plain", "txt",
+                path -> Files.writeString(path, String.join(System.lineSeparator(), stderr))));
+        }
+        if (cli != null && collect(ConfigKeys.EVIDENCE_SCREENSHOTS)) EvidenceCapture.attempt(failures, budget, "desktop screenshot", () ->
+            materialize(sink, "Desktop screenshot", "image/png", "png", path -> {
+                List<String> args = new ArrayList<>();
+                args.add(path.toString());
+                if (windowId != null) args.addAll(List.of("--app", application, "--window-id", windowId));
+                else args.addAll(List.of("--screen", "0"));
+                invoke("screenshot", args, budget, true);
+                if (Files.size(path) == 0) throw new DriverProtocolException("Desktop screenshot produced no file bytes");
+            }));
+        if (!failures.isEmpty()) {
+            var diagnostic = new ResourceCleanupException("Desktop evidence capture failed", failures.get(0));
+            failures.stream().skip(1).forEach(diagnostic::addSuppressed);
+            throw diagnostic;
+        }
+    }
+    @FunctionalInterface private interface Materialize { void write(Path path) throws Exception; }
+
+    /** The sink must consume synchronously; raw staging files never enter archived result directories. */
+    private static void materialize(EvidenceSink sink, String name, String mediaType, String extension, Materialize producer) throws Exception {
+        Path path = Files.createTempFile("e2e-desktop-evidence-", "." + extension);
+        try {
+            producer.write(path);
+            sink.attach(new EvidenceDescription(name, mediaType, extension, path, null, Map.of("platform", "desktop")));
+        } finally { Files.deleteIfExists(path); }
     }
 }
