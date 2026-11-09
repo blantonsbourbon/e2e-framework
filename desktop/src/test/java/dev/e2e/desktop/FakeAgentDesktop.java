@@ -21,6 +21,13 @@ public final class FakeAgentDesktop {
     }
 
     public static void main(String[] args) throws Exception {
+        // UI-mode double: a stateful app/window/tree/snapshot/ref protocol
+        // served from AGENT_DESKTOP_HOME, selected via child env so the typed
+        // API's plain command names reach it unchanged.
+        if ("1".equals(System.getenv("FAKE_AGENT_DESKTOP_UI"))) {
+            FakeAgentDesktopUi.run(args);
+            return;
+        }
         String scenario = args.length == 0 ? "ok" : args[0];
         switch (scenario) {
             case "ok", "snapshot", "click", "status", "wait", "find", "session" -> ok(scenario, args);

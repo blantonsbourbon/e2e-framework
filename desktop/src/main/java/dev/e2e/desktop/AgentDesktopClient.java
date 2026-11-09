@@ -158,6 +158,11 @@ public final class AgentDesktopClient implements AutoCloseable {
                 Json.str(data, "os"), Json.str(data, "target"));
     }
 
+    /** The immutable configuration this client was built with. */
+    public AgentDesktopConfig config() {
+        return config;
+    }
+
     @Override
     public void close() {
         closed = true;
@@ -252,13 +257,22 @@ public final class AgentDesktopClient implements AutoCloseable {
                         "ok:true envelope with non-zero exit " + process.exitCode());
             }
             Object data = envelope.get("data");
-            if (!(data instanceof Map)) {
+            Map<String, Object> dataMap;
+            if (data instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) data;
+                dataMap = m;
+            } else if (data instanceof List) {
+                // Some commands (e.g. list-windows) return a bare JSON array as
+                // `data`. Normalize it so CommandResult.data() stays a map.
+                @SuppressWarnings("unchecked")
+                List<Object> items = (List<Object>) data;
+                dataMap = Map.of("items", items);
+            } else {
                 throw new DriverProtocolError(
                         "successful envelope is missing required 'data' result object",
                         null, "MISSING_RESULT", ctx);
             }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> dataMap = (Map<String, Object>) data;
             return new CommandResult(process, new Envelope(
                     protocolVersion, true, (String) commandField, dataMap, null));
         }
@@ -277,15 +291,38 @@ public final class AgentDesktopClient implements AutoCloseable {
                     null, "MISSING_ERROR", ctx);
         }
         CliError cliError = new CliError(errorCode, errorMessage,
-                Json.str(errorObj, "suggestion"), Json.obj(errorObj, "disposition"));
+                Json.str(errorObj, "suggestion"), Json.obj(errorObj, "disposition"),
+                Json.obj(errorObj, "details"), Json.obj(errorObj, "recovery"));
         Map<String, String> opCtx = withContext(ctx,
                 "stderrTail", stderrTail(process.stderr()),
-                "cliSuggestion", cliError.suggestion() == null ? "" : cliError.suggestion());
+                "cliSuggestion", cliError.suggestion() == null ? "" : cliError.suggestion(),
+                "cliDelivery", dispositionValue(cliError, "delivery"),
+                "cliRetry", dispositionValue(cliError, "retry"),
+                "cliDetailsKind", detailsKind(cliError),
+                "cliRecoveryStrategy", recoveryStrategy(cliError));
         throw new DriverOperationError(
                 "agent-desktop '" + commandName + "' failed ("
                         + errorCode + "): " + errorMessage
                         + (cliError.suggestion() == null ? "" : " — " + cliError.suggestion()),
                 errorCode, opCtx);
+    }
+
+    private static String dispositionValue(CliError error, String key) {
+        Map<String, Object> d = error.disposition();
+        Object v = d == null ? null : d.get(key);
+        return v instanceof String s ? s : "";
+    }
+
+    private static String detailsKind(CliError error) {
+        Map<String, Object> d = error.details();
+        Object v = d == null ? null : d.get("kind");
+        return v instanceof String s ? s : "";
+    }
+
+    private static String recoveryStrategy(CliError error) {
+        Map<String, Object> r = error.recovery();
+        Object v = r == null ? null : r.get("strategy");
+        return v instanceof String s ? s : "";
     }
 
     private DriverProtocolError inconsistent(String command, ProcessResult process,

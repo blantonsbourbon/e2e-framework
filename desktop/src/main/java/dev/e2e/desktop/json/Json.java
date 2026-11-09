@@ -77,6 +77,36 @@ public final class Json {
         return v instanceof Boolean b ? b : null;
     }
 
+    /** List value of {@code key}, or null when absent or not a list. */
+    public static List<Object> list(Map<String, Object> obj, String key) {
+        return asList(obj == null ? null : obj.get(key));
+    }
+
+    public static boolean isList(Object v) {
+        return v instanceof List;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<Object> asList(Object v) {
+        return v instanceof List ? (List<Object>) v : null;
+    }
+
+    /** Numeric value of {@code key} as a double, or null when absent/not numeric. */
+    public static Double num(Map<String, Object> obj, String key) {
+        Object v = obj == null ? null : obj.get(key);
+        if (v instanceof Number n) {
+            return n.doubleValue();
+        }
+        if (v instanceof String s) {
+            try {
+                return Double.parseDouble(s);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static final class Parser {
         private final String s;
         private int i;
