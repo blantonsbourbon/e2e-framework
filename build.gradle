@@ -27,7 +27,10 @@ subprojects {
         preserveFileTimestamps = false
         reproducibleFileOrder = true
     }
-    tasks.withType(Test).configureEach { useJUnitPlatform() }
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+        systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
+    }
 
     dependencies {
         testImplementation platform(rootProject.libs.junit.bom)

@@ -16,3 +16,16 @@ tasks.register('browserAcceptance', Test) {
     // Explicit selected browser/config may be supplied to the Gradle process with -De2e.*.
     systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
 }
+
+// Uses the exact Playwright version selected by this adapter; provisioning is explicit.
+tasks.register('installBrowsers', JavaExec) {
+    group = 'verification'
+    description = 'Provision matching browser binaries; use -PplaywrightBrowsers=chromium,firefox,webkit or -PplaywrightWithDeps=true.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.microsoft.playwright.CLI'
+    doFirst {
+        args = ['install']
+        if (providers.gradleProperty('playwrightWithDeps').getOrElse('false').toBoolean()) args '--with-deps'
+        args providers.gradleProperty('playwrightBrowsers').getOrElse('chromium').split(',').toList()
+    }
+}

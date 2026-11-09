@@ -2,6 +2,16 @@
 dependencies {
     testImplementation project(':junit')
     testImplementation project(':web')
-    testImplementation project(':desktop')
     testImplementation project(':allure')
+    testImplementation libs.junit.platform.launcher
+    testImplementation libs.jackson.databind
+}
+
+tasks.named('test') {
+    dependsOn ':allure:unpackAllure'
+    // Nested fixtures contain intentional failures; only their outer launcher tests discover them.
+    exclude '**/*$*'
+    systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
 }

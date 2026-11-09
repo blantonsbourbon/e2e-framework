@@ -29,7 +29,7 @@ consumers and Gradle module metadata. No remote release is configured.
 `./gradlew publishToMavenLocal` is also available.
 
 Core has no production dependencies. Adapters depend on Core; consumers
-choose the adapters they need. Examples will be JUnit tests. Browser and
+choose the adapters they need. The [Web → JUnit → Allure example](examples/README.md) runs a real Chromium checkout and validates failure evidence and HTML reports. Browser and
 Windows Desktop runtime installation belongs to their respective adapters.
 
 Build configuration follows the official [Gradle Java library](https://docs.gradle.org/8.14.3/userguide/java_library_plugin.html)

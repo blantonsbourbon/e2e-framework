@@ -51,16 +51,18 @@ public final class WebSession implements CaseLifecycle {
             register("web.browser", browser::close);
             scope.checkActive();
             if (settings.storageState != null) settings.context.setStorageState(Files.readString(settings.storageState));
-            if (scope.config().get(ConfigKeys.WEB_TRACE) || scope.config().get(ConfigKeys.WEB_VIDEO)) {
+            boolean traceEnabled = scope.config().get(ConfigKeys.WEB_TRACE) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS);
+            boolean videoEnabled = scope.config().get(ConfigKeys.WEB_VIDEO) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS);
+            if (traceEnabled || videoEnabled) {
                 artifactDirectory = scope.config().get(ConfigKeys.RESULTS_DIRECTORY).resolve("web-artifacts").resolve(scope.executionId().toString());
                 Files.createDirectories(artifactDirectory);
             }
-            if (scope.config().get(ConfigKeys.WEB_VIDEO)) settings.context.setRecordVideoDir(artifactDirectory.resolve("video"));
+            if (videoEnabled) settings.context.setRecordVideoDir(artifactDirectory.resolve("video"));
             context = browser.newContext(settings.context);
             register("web.context", context::close);
             scope.checkActive();
             updateTimeout();
-            if (scope.config().get(ConfigKeys.WEB_TRACE)) {
+            if (traceEnabled) {
                 context.tracing().start(new Tracing.StartOptions().setScreenshots(scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS))
                     .setSnapshots(scope.config().get(ConfigKeys.EVIDENCE_SNAPSHOTS)).setSources(false));
                 tracing = true;
@@ -88,8 +90,10 @@ public final class WebSession implements CaseLifecycle {
     }
     private void observe(Page opened) {
         scope.checkOwner();
-        opened.onConsoleMessage(message -> append(consoleMessages, message.type() + ": " + message.text()));
-        opened.onPageError(message -> append(pageErrors, message));
+        if (captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
+            opened.onConsoleMessage(message -> append(consoleMessages, message.type() + ": " + message.text()));
+            opened.onPageError(message -> append(pageErrors, message));
+        }
     }
     private static void append(List<String> target, String message) {
         // Bounded in-memory diagnostics; publishing and sensitive-data filtering belong to evidence policy.
@@ -123,19 +127,68 @@ public final class WebSession implements CaseLifecycle {
     public List<String> consoleMessages() { scope.checkOwner(); return List.copyOf(consoleMessages); }
     public List<String> pageErrors() { scope.checkOwner(); return List.copyOf(pageErrors); }
 
-    /** Finalizes trace before the native context closes; later evidence adapters can attach this file. */
+    private boolean captureEnabled() {
+        return scope.config().get(ConfigKeys.EVIDENCE_POLICY) != EvidencePolicy.NONE;
+    }
+    private Path artifact(String file) throws IOException {
+        if (artifactDirectory == null) {
+            artifactDirectory = scope.config().get(ConfigKeys.RESULTS_DIRECTORY).resolve("web-artifacts").resolve(scope.executionId().toString());
+        }
+        Files.createDirectories(artifactDirectory);
+        return artifactDirectory.resolve(file);
+    }
+    private void publish(EvidenceSink evidence, String name, String mediaType, String extension, Path path) throws Exception {
+        evidence.attach(new EvidenceDescription(name, mediaType, extension, path, null, Map.of("platform", "web")));
+    }
+    @FunctionalInterface private interface Capture { void run() throws Exception; }
+    private static void attempt(List<Exception> failures, TimeoutBudget budget, String operation, Capture capture) {
+        try {
+            budget.requireRemaining(operation);
+            capture.run();
+            budget.requireRemaining(operation);
+        } catch (Exception failure) { failures.add(failure); }
+    }
+
+    /** Capture each policy-approved item independently, before native resources close. */
     @Override public void beforeCleanup(CaseScope owner, Throwable failure, TimeoutBudget budget, EvidenceSink evidence) {
         scope.checkOwner();
+        EvidencePolicy policy = scope.config().get(ConfigKeys.EVIDENCE_POLICY);
+        boolean publish = policy == EvidencePolicy.ALWAYS || (policy == EvidencePolicy.FAILURE_ONLY && failure != null);
+        var failures = new ArrayList<Exception>();
+        if (publish && page != null) {
+            if (scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
+                attempt(failures, budget, "web screenshot", () -> {
+                    Path path = artifact("screenshot.png");
+                    page.screenshot(new Page.ScreenshotOptions().setPath(path).setTimeout(millis(budget, "web screenshot")));
+                    publish(evidence, "Web screenshot", "image/png", "png", path);
+                });
+            }
+            if (scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
+                attempt(failures, budget, "web page URL", () -> publish(evidence, "Web page URL", "text/plain", "txt",
+                    Files.writeString(artifact("page-url.txt"), page.url())));
+                attempt(failures, budget, "web console log", () -> publish(evidence, "Web console log", "text/plain", "txt",
+                    Files.writeString(artifact("console.txt"), String.join(System.lineSeparator(), consoleMessages))));
+                attempt(failures, budget, "web page errors", () -> publish(evidence, "Web page errors", "text/plain", "txt",
+                    Files.writeString(artifact("page-errors.txt"), String.join(System.lineSeparator(), pageErrors))));
+            }
+        }
         if (tracing) {
-            budget.requireRemaining("web trace stop");
-            Path destination = artifactDirectory.resolve("trace.zip");
-            context.tracing().stop(new Tracing.StopOptions().setPath(destination));
-            tracing = false;
-            tracePath = destination;
-            budget.requireRemaining("web trace stop");
+            attempt(failures, budget, "web trace stop", () -> {
+                // Without an output path Playwright discards a successful failure-only recording.
+                Path destination = publish ? artifact("trace.zip") : null;
+                context.tracing().stop(new Tracing.StopOptions().setPath(destination));
+                tracing = false;
+                tracePath = destination;
+                if (destination != null) publish(evidence, "Web trace", "application/zip", "zip", destination);
+            });
+        }
+        if (!failures.isEmpty()) {
+            var diagnostic = new ResourceCleanupException("Web evidence capture failed", failures.get(0));
+            failures.stream().skip(1).forEach(diagnostic::addSuppressed);
+            throw diagnostic;
         }
     }
-    /** Kept as an owner-thread post-close seam for finalized native video and evidence adapters. */
+    /** Post-close seam for video finalized by native context closure. */
     @Override public void afterCleanup(CaseScope owner, TimeoutBudget budget, EvidenceSink evidence) {
         scope.checkOwner();
     }
