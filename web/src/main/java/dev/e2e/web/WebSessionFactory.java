@@ -97,7 +97,9 @@ public final class WebSessionFactory implements SessionFactory {
             context.setDefaultTimeout(timeoutMillis);
             context.setDefaultNavigationTimeout(timeoutMillis);
             Page page = context.newPage();
-            return new WebSession(playwright, browser, context, page);
+            WebSession session = new WebSession(playwright, browser, context, page);
+            attachDiagnostics(page, session);
+            return session;
         } catch (RuntimeException e) {
             closeQuietly(context);
             closeQuietly(browser);
@@ -160,6 +162,19 @@ public final class WebSessionFactory implements SessionFactory {
             }
             throw WebErrors.runtime("context-create", e, config);
         }
+    }
+
+    /**
+     * Records console messages and page errors on the primary page into the
+     * session's bounded buffers so {@link WebFailureEvidence} can attach them
+     * when a case fails. Listeners are attached before the session is handed
+     * to test code, so the whole case lifetime is covered. Only the primary
+     * page is observed — popups and extra pages opened by the test are not.
+     */
+    private static void attachDiagnostics(Page page, WebSession session) {
+        page.onConsoleMessage(message ->
+                session.recordConsoleMessage(message.type(), message.text()));
+        page.onPageError(session::recordPageError);
     }
 
     private static void closeQuietly(AutoCloseable closeable) {

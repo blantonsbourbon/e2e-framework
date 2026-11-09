@@ -172,6 +172,25 @@ public final class CaseContext implements AutoCloseable {
     }
 
     /**
+     * Returns the already-created Web session for this attempt, or
+     * {@code null} when {@link #webSession()} has not been called yet. Never
+     * creates a session — failure-evidence hooks use this to inspect live
+     * sessions without launching a driver for a case that never used one.
+     */
+    public AutoCloseable webSessionIfPresent() {
+        return webSession;
+    }
+
+    /**
+     * Returns the already-created Desktop session for this attempt, or
+     * {@code null} when {@link #desktopSession()} has not been called yet.
+     * Never creates a session.
+     */
+    public AutoCloseable desktopSessionIfPresent() {
+        return desktopSession;
+    }
+
+    /**
      * Lazily creates the Web session for this attempt via the installed
      * factory, registers it as a framework-owned resource, and memoizes it.
      *
