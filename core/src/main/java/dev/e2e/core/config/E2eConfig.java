@@ -28,6 +28,8 @@ public record E2eConfig(
         String playwrightDriverPath,
         String agentDesktopPath,
         String agentDesktopStateDir,
+        String agentDesktopVersion,
+        List<String> agentDesktopProtocolVersions,
         boolean desktopForegroundInput,
         Duration desktopSessionLockTimeout,
         String desktopSessionLockDir,
@@ -47,6 +49,8 @@ public record E2eConfig(
 
     public E2eConfig {
         appArgs = appArgs == null ? List.of() : List.copyOf(appArgs);
+        agentDesktopProtocolVersions = agentDesktopProtocolVersions == null
+                ? List.of() : List.copyOf(agentDesktopProtocolVersions);
     }
 
     /** Framework defaults — must always pass {@link #validate()}. */
@@ -64,6 +68,8 @@ public record E2eConfig(
                 null,                       // drivers.playwright.path
                 null,                       // drivers.agent-desktop.path
                 null,                       // drivers.agent-desktop.state-dir
+                null,                       // drivers.agent-desktop.version
+                List.of("2.6"),             // drivers.agent-desktop.protocol-versions
                 false,                      // desktop.foreground-input
                 Duration.ofMinutes(5),      // desktop.session-lock.timeout
                 null,                       // desktop.session-lock.dir
@@ -92,7 +98,8 @@ public record E2eConfig(
     public E2eConfig withBrowser(BrowserName browser) {
         return new E2eConfig(runTarget, baseUrl, browser, mode, appPath, appArgs,
                 attachToExisting, windowTitle, windowAppName, playwrightDriverPath,
-                agentDesktopPath, agentDesktopStateDir, desktopForegroundInput,
+                agentDesktopPath, agentDesktopStateDir, agentDesktopVersion,
+                agentDesktopProtocolVersions, desktopForegroundInput,
                 desktopSessionLockTimeout, desktopSessionLockDir, actionTimeout,
                 assertionTimeout, caseTimeout, cleanupTimeout, maxConcurrency,
                 maxReruns, resultsDirectory, allureResultsDirectory,
@@ -125,6 +132,20 @@ public record E2eConfig(
                             "value", String.valueOf(maxReruns)));
         }
         requirePositive(desktopSessionLockTimeout, "desktop.session-lock.timeout");
+        if (agentDesktopProtocolVersions.isEmpty()) {
+            throw new ConfigError(
+                    "drivers.agent-desktop.protocol-versions must list at least "
+                            + "one supported envelope protocol version",
+                    null, Map.of("key", "drivers.agent-desktop.protocol-versions"));
+        }
+        for (String v : agentDesktopProtocolVersions) {
+            if (v == null || v.isBlank()) {
+                throw new ConfigError(
+                        "drivers.agent-desktop.protocol-versions must not contain "
+                                + "blank entries",
+                        null, Map.of("key", "drivers.agent-desktop.protocol-versions"));
+            }
+        }
         if (desktopSessionLockDir != null) {
             String dir = desktopSessionLockDir.trim();
             boolean absolute;

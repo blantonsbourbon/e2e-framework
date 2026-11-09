@@ -23,6 +23,9 @@ public final class ConfigKeys {
     public static final String DRIVERS_PLAYWRIGHT_PATH = "drivers.playwright.path";
     public static final String DRIVERS_AGENT_DESKTOP_PATH = "drivers.agent-desktop.path";
     public static final String DRIVERS_AGENT_DESKTOP_STATE_DIR = "drivers.agent-desktop.state-dir";
+    public static final String DRIVERS_AGENT_DESKTOP_VERSION = "drivers.agent-desktop.version";
+    public static final String DRIVERS_AGENT_DESKTOP_PROTOCOL_VERSIONS =
+            "drivers.agent-desktop.protocol-versions";
     public static final String DESKTOP_FOREGROUND_INPUT = "desktop.foreground-input";
     public static final String DESKTOP_SESSION_LOCK_TIMEOUT = "desktop.session-lock.timeout";
     public static final String DESKTOP_SESSION_LOCK_DIR = "desktop.session-lock.dir";
@@ -40,6 +43,26 @@ public final class ConfigKeys {
             "attachments.sensitive-screenshots";
     public static final String WEB_TRACE = "web.trace";
     public static final String WEB_VIDEO = "web.video";
+
+    /**
+     * Every canonical key, declared once. This is the single list
+     * {@code ConfigResolver} uses to reject unknown case-override keys; keep
+     * it in sync with the constants above (a core unit test enforces this).
+     */
+    public static final java.util.Set<String> ALL = java.util.Set.of(
+            RUN_TARGET, BASE_URL, BROWSER_NAME, MODE,
+            APP_PATH, APP_ARGS, APP_ATTACH_EXISTING,
+            WINDOW_TITLE, WINDOW_APP_NAME,
+            DRIVERS_PLAYWRIGHT_PATH, DRIVERS_AGENT_DESKTOP_PATH,
+            DRIVERS_AGENT_DESKTOP_STATE_DIR, DRIVERS_AGENT_DESKTOP_VERSION,
+            DRIVERS_AGENT_DESKTOP_PROTOCOL_VERSIONS,
+            DESKTOP_FOREGROUND_INPUT, DESKTOP_SESSION_LOCK_TIMEOUT,
+            DESKTOP_SESSION_LOCK_DIR,
+            TIMEOUTS_ACTION, TIMEOUTS_ASSERTION, TIMEOUTS_CASE, TIMEOUTS_CLEANUP,
+            EXECUTION_CONCURRENCY, EXECUTION_MAX_RERUNS, EXECUTION_ALLOW_EMPTY,
+            RESULTS_DIRECTORY, RESULTS_ALLURE_DIRECTORY,
+            ATTACHMENTS_POLICY, ATTACHMENTS_SENSITIVE_SCREENSHOTS,
+            WEB_TRACE, WEB_VIDEO);
 
     private ConfigKeys() {
     }
