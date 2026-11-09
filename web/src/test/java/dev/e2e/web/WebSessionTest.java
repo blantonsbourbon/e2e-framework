@@ -13,6 +13,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 class WebSessionTest {
+    @Test void chromiumChannelOnAnotherEngineFailsBeforeBodyRatherThanBeingIgnored() {
+        var summary = run(FirefoxChannelCase.class);
+        assertEquals(1, summary.getSummary().getTestsFailedCount());
+        var failure = summary.getSummary().getFailures().get(0).getException();
+        assertInstanceOf(ConfigException.class, failure);
+        assertTrue(failure.getMessage().contains("channel"));
+    }
+    public static class FirefoxChannelCase {
+        @RegisterExtension static E2eExtension e2e = E2eExtension.builder().overrides(Map.of(
+            "web.browser", "firefox", "web.options", Map.of("launch", Map.of("channel", "chrome")))).build();
+        @Test void neverRuns() { fail("Chromium channel must not be silently ignored by Firefox"); }
+    }
     @Test void missingExplicitBrowserFailsBeforeBodyWithInstallInstructions() {
         var summary = run(MissingBrowserCase.class);
         assertEquals(1, summary.getSummary().getTestsFailedCount());

@@ -18,7 +18,11 @@ public final class WebSession implements CaseLifecycle {
     private Page page;
     private Path artifactDirectory;
     private Path tracePath;
+    private Path videoRecordingDirectory;
     private boolean tracing;
+    private boolean publishVideo;
+    private final List<Video> videos = new ArrayList<>();
+    private final List<Path> videoPaths = new ArrayList<>();
     private final List<String> consoleMessages = new ArrayList<>();
     private final List<String> pageErrors = new ArrayList<>();
 
@@ -57,11 +61,20 @@ public final class WebSession implements CaseLifecycle {
                 artifactDirectory = scope.config().get(ConfigKeys.RESULTS_DIRECTORY).resolve("web-artifacts").resolve(scope.executionId().toString());
                 Files.createDirectories(artifactDirectory);
             }
-            if (videoEnabled) settings.context.setRecordVideoDir(artifactDirectory.resolve("video"));
+            if (videoEnabled) {
+                // Until outcome policy is known, raw recordings stay outside archived results.
+                videoRecordingDirectory = Files.createTempDirectory("e2e-web-video-" + scope.executionId() + "-");
+                settings.context.setRecordVideoDir(videoRecordingDirectory);
+            }
             context = browser.newContext(settings.context);
             register("web.context", context::close);
             scope.checkActive();
             updateTimeout();
+            if (captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
+                // Context events also cover a popup's first scripts, before its Page event is delivered.
+                context.onConsoleMessage(message -> record(consoleMessages, source(message.page()) + message.type() + ": " + message.text()));
+                context.onWebError(error -> record(pageErrors, source(error.page()) + error.error()));
+            }
             if (traceEnabled) {
                 context.tracing().start(new Tracing.StartOptions().setScreenshots(scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS))
                     .setSnapshots(scope.config().get(ConfigKeys.EVIDENCE_SNAPSHOTS)).setSources(false));
@@ -90,12 +103,15 @@ public final class WebSession implements CaseLifecycle {
     }
     private void observe(Page opened) {
         scope.checkOwner();
-        if (captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
-            opened.onConsoleMessage(message -> append(consoleMessages, message.type() + ": " + message.text()));
-            opened.onPageError(message -> append(pageErrors, message));
-        }
+        Video video = opened.video();
+        if (video != null) videos.add(video);
     }
-    private static void append(List<String> target, String message) {
+    private String source(Page opened) {
+        scope.checkOwner();
+        return opened == null ? "" : "[" + opened.url() + "] ";
+    }
+    private void record(List<String> target, String message) {
+        scope.checkOwner();
         // Bounded in-memory diagnostics; publishing and sensitive-data filtering belong to evidence policy.
         if (target.size() == 256) target.remove(0);
         target.add(message.substring(0, Math.min(message.length(), 4096)));
@@ -124,6 +140,8 @@ public final class WebSession implements CaseLifecycle {
     public Optional<com.microsoft.playwright.Browser> existingBrowser() { scope.checkOwner(); return Optional.ofNullable(browser); }
     public Optional<Path> artifactDirectory() { scope.checkOwner(); return Optional.ofNullable(artifactDirectory); }
     public Optional<Path> tracePath() { scope.checkOwner(); return Optional.ofNullable(tracePath); }
+    /** Finalized, policy-approved videos; available after cleanup on the owner thread. */
+    public List<Path> videoPaths() { scope.checkOwner(); return List.copyOf(videoPaths); }
     public List<String> consoleMessages() { scope.checkOwner(); return List.copyOf(consoleMessages); }
     public List<String> pageErrors() { scope.checkOwner(); return List.copyOf(pageErrors); }
 
@@ -154,6 +172,7 @@ public final class WebSession implements CaseLifecycle {
         scope.checkOwner();
         EvidencePolicy policy = scope.config().get(ConfigKeys.EVIDENCE_POLICY);
         boolean publish = policy == EvidencePolicy.ALWAYS || (policy == EvidencePolicy.FAILURE_ONLY && failure != null);
+        publishVideo = publish;
         var failures = new ArrayList<Exception>();
         if (publish && page != null) {
             if (scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
@@ -191,5 +210,34 @@ public final class WebSession implements CaseLifecycle {
     /** Post-close seam for video finalized by native context closure. */
     @Override public void afterCleanup(CaseScope owner, TimeoutBudget budget, EvidenceSink evidence) {
         scope.checkOwner();
+        var failures = new ArrayList<Exception>();
+        for (int index = 0; index < videos.size(); index++) {
+            Video video = videos.get(index);
+            String name = "Web video " + (index + 1);
+            attempt(failures, budget, name, () -> {
+                if (publishVideo) {
+                    // path() must run after context.close(), on the same owner as all native calls.
+                    Path source = video.path();
+                    Path path = artifact("video").resolve(source.getFileName());
+                    Files.createDirectories(path.getParent());
+                    Files.move(source, path);
+                    publish(evidence, name, "video/webm", "webm", path);
+                    videoPaths.add(path);
+                } else {
+                    // Successful failure-only recordings must not survive under archived results.
+                    // The Playwright connection is already closed. Delete the finalized local file,
+                    // rather than calling Video.delete(), which sends an RPC on that connection.
+                    Files.deleteIfExists(video.path());
+                }
+            });
+        }
+        if (videoRecordingDirectory != null) {
+            attempt(failures, budget, "web video recording directory cleanup", () -> Files.deleteIfExists(videoRecordingDirectory));
+        }
+        if (!failures.isEmpty()) {
+            var diagnostic = new ResourceCleanupException("Web video finalization failed", failures.get(0));
+            failures.stream().skip(1).forEach(diagnostic::addSuppressed);
+            throw diagnostic;
+        }
     }
 }

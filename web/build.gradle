@@ -17,6 +17,29 @@ tasks.register('browserAcceptance', Test) {
     systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
 }
 
+// Each engine gets a separate process/task, so an explicitly enabled engine can never be skipped.
+def browserEngines = ['chromium', 'firefox', 'webkit']
+browserEngines.each { engine ->
+    tasks.register("browserAcceptance${engine.capitalize()}", Test) {
+        group = 'verification'
+        description = "Runs the same real native browser acceptance suite on ${engine}."
+        testClassesDirs = sourceSets.test.output.classesDirs
+        classpath = sourceSets.test.runtimeClasspath
+        useJUnitPlatform { includeTags 'web-browser' }
+        systemProperty 'e2e.web.browser', engine
+        shouldRunAfter tasks.named('test')
+    }
+}
+tasks.register('browserMatrix') {
+    group = 'verification'
+    description = 'Runs enabled real engines; -PwebBrowsers=chromium,firefox,webkit (all by default).'
+    def enabled = providers.gradleProperty('webBrowsers').getOrElse('chromium,firefox,webkit').split(',').collect { it.trim() }
+    if (enabled.any { !browserEngines.contains(it) }) {
+        throw new GradleException('webBrowsers must name chromium, firefox or webkit; no selected engine may be skipped')
+    }
+    dependsOn enabled.collect { "browserAcceptance${it.capitalize()}" }
+}
+
 // Uses the exact Playwright version selected by this adapter; provisioning is explicit.
 tasks.register('installBrowsers', JavaExec) {
     group = 'verification'

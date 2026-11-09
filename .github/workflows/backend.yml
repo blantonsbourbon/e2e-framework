@@ -16,8 +16,6 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      E2E_ALLURE_NODE: ${{ runner.name }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-java@v6.2.0
@@ -28,6 +26,8 @@ jobs:
       - name: Install matching Chromium and OS dependencies
         run: ./gradlew --no-daemon :web:installBrowsers -PplaywrightBrowsers=chromium -PplaywrightWithDeps=true
       - name: Build and run real Chromium acceptance
+        env:
+          E2E_ALLURE_NODE: ${{ runner.name }}
         run: >-
           ./gradlew --no-daemon build :web:browserAcceptance
           -De2e.results.directory="$PWD/build/allure-results"

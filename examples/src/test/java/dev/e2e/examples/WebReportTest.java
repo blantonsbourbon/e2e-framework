@@ -30,12 +30,13 @@ class WebReportTest {
         """;
 
     @Test @Tag("browser")
-    void chromiumPassingAndFailingCasesProduceEvidenceAndHtml() throws Exception {
+    void selectedBrowserPassingAndFailingCasesProduceEvidenceAndHtml() throws Exception {
         Path results = execute(WebCases.class, "browser", 1, 1);
         var cases = readResults(results);
         assertEquals(2, cases.size());
         var passed = caseWith(cases, "WEB-CHECKOUT-PASS");
         var failed = caseWith(cases, "WEB-CHECKOUT-FAIL");
+        for (var result : cases) assertBrowserLabel(result);
         assertEquals("passed", passed.path("status").asText());
         assertEquals("failed", failed.path("status").asText());
         assertTrue(failed.path("statusDetails").path("message").asText().contains("intentional receipt mismatch"));
@@ -45,7 +46,10 @@ class WebReportTest {
         assertTrue(Files.readString(attachment(results, failed, "Web console log")).contains("receipt saved"));
         assertTrue(Files.readString(attachment(results, failed, "Web page errors")).contains("fixture page error"));
         try (var trace = new ZipFile(attachment(results, failed, "Web trace").toFile())) {
-            assertTrue(trace.stream().anyMatch(entry -> entry.getName().endsWith(".trace")));
+            var entry = trace.stream().filter(item -> item.getName().endsWith(".trace")).findFirst().orElseThrow();
+            String events = new String(trace.getInputStream(entry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertFalse(events.isBlank());
+            for (String event : events.lines().toList()) assertNotNull(JSON.readTree(event));
         }
         assertTrue(passed.path("attachments").isEmpty(), "Default policy only publishes failure evidence");
         generateHtml(results, "browser", 1, 1);
@@ -58,6 +62,41 @@ class WebReportTest {
         assertEquals("failed", result.path("status").asText());
         assertTrue(result.path("attachments").isEmpty());
         assertFalse(Files.exists(results.resolve("web-artifacts")), "Disabled evidence must not leave sensitive raw media in archived results");
+    }
+
+    @Test @Tag("browser")
+    void videosFinalizeAfterContextCloseAndSuccessfulFailureOnlyMediaIsRemoved() throws Exception {
+        Path results = execute(VideoCases.class, "video-policy", 1, 1);
+        var cases = readResults(results);
+        var passed = caseWith(cases, "WEB-VIDEO-PASS");
+        var failed = caseWith(cases, "WEB-VIDEO-FAIL");
+        assertTrue(passed.path("attachments").isEmpty());
+        assertWebm(attachment(results, failed, "Web video 1"));
+        // Only the failed case may retain raw recording files inside the archived results.
+        try (var files = Files.walk(results.resolve("web-artifacts"))) {
+            assertEquals(1, files.filter(path -> path.toString().endsWith(".webm")).count());
+        }
+    }
+
+    @Test @Tag("browser")
+    void alwaysPolicyAttachesFinalizedVideosFromPrimaryAndPopupWithTheirLogs() throws Exception {
+        Path results = execute(PopupVideoCase.class, "popup-video", 1, 0);
+        var result = caseWith(readResults(results), "WEB-POPUP-VIDEO");
+        assertBrowserLabel(result);
+        assertWebm(attachment(results, result, "Web video 1"));
+        assertWebm(attachment(results, result, "Web video 2"));
+        String console = Files.readString(attachment(results, result, "Web console log"));
+        assertTrue(console.contains("primary video page"));
+        assertTrue(console.contains("popup initial console"));
+        assertTrue(Files.readString(attachment(results, result, "Web page errors")).contains("popup initial error"));
+    }
+
+    @Test @Tag("browser")
+    void sensitiveMediaSwitchesPreventRawVideoAndTraceRecording() throws Exception {
+        Path results = execute(NoSensitiveMedia.class, "no-sensitive-media", 0, 1);
+        var result = caseWith(readResults(results), "WEB-NO-SENSITIVE-MEDIA");
+        assertTrue(result.path("attachments").isEmpty());
+        assertFalse(Files.exists(results.resolve("web-artifacts")));
     }
 
     @Test void realAllureReportsPassedAndFailedJunitCasesWithoutBrowserDependencies() throws Exception {
@@ -113,6 +152,62 @@ class WebReportTest {
             fail("intentional private fixture failure");
         }
     }
+    public static class NoSensitiveMedia {
+        @RegisterExtension final E2eExtension e2e = E2eExtension.builder().overrides(options()).build();
+        static Map<String,Object> options() {
+            var values = browserOptions();
+            values.putAll(Map.of("evidence.policy", "always", "evidence.screenshots", false,
+                "evidence.snapshots", false, "evidence.logs", false, "web.video", true, "web.trace", true));
+            return values;
+        }
+        @Test @CaseId("WEB-NO-SENSITIVE-MEDIA") void sensitiveFailure(CaseContext context) {
+            context.session(WebSession.class).page().setContent("<h1>Private fixture</h1>");
+            fail("intentional media-disabled failure");
+        }
+    }
+    public static class VideoCases {
+        @RegisterExtension final E2eExtension e2e = E2eExtension.builder().overrides(videoOptions("failure_only")).build();
+        @Test @CaseId("WEB-VIDEO-PASS") void passingRecordingIsDiscarded(CaseContext context) { videoPage(context); }
+        @Test @CaseId("WEB-VIDEO-FAIL") void failedRecordingAttachesAfterClose(CaseContext context) {
+            videoPage(context);
+            fail("intentional video fixture failure");
+        }
+    }
+    public static class PopupVideoCase {
+        @RegisterExtension final E2eExtension e2e = E2eExtension.builder().overrides(videoOptions("always")).build();
+        @Test @CaseId("WEB-POPUP-VIDEO") void bothPagesFinishVideos(CaseContext context) {
+            var web = context.session(WebSession.class);
+            var page = web.page();
+            web.browserContext().route("**/*", route -> route.fulfill(new Route.FulfillOptions().setContentType("text/html").setBody("""
+                <h1>Popup video</h1><script>console.log('popup initial console');
+                setTimeout(() => { throw new Error('popup initial error'); }, 0);</script>
+                """)));
+            page.setContent("<button onclick=\"window.open('https://fixture.e2e.test/popup')\">Open popup</button><script>console.log('primary video page')</script>");
+            var popup = page.waitForPopup(() -> page.getByText("Open popup").click());
+            assertThat(popup.locator("h1")).hasText("Popup video");
+            page.waitForCondition(() -> web.pageErrors().stream().anyMatch(text -> text.contains("popup initial error")),
+                new com.microsoft.playwright.Page.WaitForConditionOptions().setTimeout(web.assertionTimeoutMillis()));
+            Thread owner = Thread.currentThread();
+            context.scope().registerLifecycle(new CaseLifecycle() {
+                @Override public void afterCleanup(CaseScope scope, TimeoutBudget budget, EvidenceSink evidence) {
+                    assertSame(owner, Thread.currentThread());
+                    assertTrue(page.isClosed());
+                    assertTrue(popup.isClosed());
+                    assertEquals(2, web.videoPaths().size(), "Videos publish only after all pages and their context close");
+                }
+            });
+        }
+    }
+    private static Map<String,Object> videoOptions(String policy) {
+        var values = browserOptions();
+        values.putAll(Map.of("web.video", true, "web.trace", false, "evidence.policy", policy));
+        return values;
+    }
+    private static void videoPage(CaseContext context) {
+        var web = context.session(WebSession.class);
+        web.page().setContent("<h1>Video evidence</h1>");
+        assertThat(web.page().locator("h1")).hasText("Video evidence");
+    }
     public static class ReportCases {
         @RegisterExtension final E2eExtension e2e = E2eExtension.builder().build();
         @Test @CaseId("REPORT-PASS") void passes(CaseContext context) throws Exception { context.step("report step", () -> assertEquals(4, 2 + 2)); }
@@ -125,10 +220,25 @@ class WebReportTest {
     }
     private static Map<String,Object> browserOptions() {
         var values = new HashMap<String,Object>();
-        values.put("web.browser", "chromium");
+        values.put("web.browser", System.getProperty("e2e.web.browser", "chromium"));
         String executable = System.getProperty("e2e.acceptance.browserExecutable");
         if (executable != null) values.put("web.options", Map.of("launch", Map.of("executablePath", executable)));
         return values;
+    }
+    private static void assertBrowserLabel(JsonNode result) {
+        String expected = System.getProperty("e2e.web.browser", "chromium").toUpperCase(Locale.ROOT);
+        for (var label : result.path("labels")) {
+            if (label.path("name").asText().equals("browser")) {
+                assertEquals(expected, label.path("value").asText());
+                return;
+            }
+        }
+        fail("Missing browser identity in Allure result");
+    }
+    private static void assertWebm(Path path) throws Exception {
+        byte[] bytes = Files.readAllBytes(path);
+        assertTrue(bytes.length > 4);
+        assertArrayEquals(new byte[]{0x1a, 0x45, (byte)0xdf, (byte)0xa3}, Arrays.copyOf(bytes, 4), "Finalized WebM must have an EBML header");
     }
     private static Path execute(Class<?> fixture, String name, long passed, long failed) throws Exception {
         Path output = Path.of(System.getProperty("e2e.results.directory", "build/allure-results"))

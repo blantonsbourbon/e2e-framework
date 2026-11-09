@@ -304,7 +304,7 @@ public final class DesktopCli {
                     error.get("message").textValue(), delivery, retry, error.path("suggestion").asText(null),
                     error.get("recovery"), error.get("details")), output);
         }
-        if (envelope.has("error") || !envelope.path("data").isObject()) {
+        if (envelope.has("error") || !(envelope.path("data").isObject() || (command.equals("list-windows") && envelope.path("data").isArray()))) {
             throw protocol("INVALID_ENVELOPE", "Missing or inconsistent command result", command, output, null);
         }
         if (output.exitCode() != 0) {

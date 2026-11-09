@@ -61,6 +61,8 @@ final class WebConfiguration {
         });
     }
     void preflight() {
+        if (launch.channel != null && engine != dev.e2e.core.Browser.CHROMIUM)
+            throw new ConfigException("web.options.launch.channel selects a Chromium distribution; use web.browser=chromium");
         if (launch.executablePath != null && (!Files.isRegularFile(launch.executablePath) || !Files.isExecutable(launch.executablePath)))
             throw new EnvironmentException("Browser executable unavailable. " + installInstructions());
         if (storageState != null && (!Files.isRegularFile(storageState) || !Files.isReadable(storageState)))
