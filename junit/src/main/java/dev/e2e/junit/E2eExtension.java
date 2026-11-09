@@ -106,6 +106,9 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
 
             // Explicitly-required environment gates run before scope/driver
             // init; unselected requirements are never checked.
+            if (hasRequirement(annotation, CaseRequirement.WEB)) {
+                WebSupport.check(config);
+            }
             if (requiresDesktop(context, annotation)) {
                 DesktopSupport.check(config);
                 // Cross-process desktop session mutex: held for the WHOLE

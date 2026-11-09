@@ -81,6 +81,16 @@ public final class CaseScope implements AutoCloseable {
         return budgets.cleanupBudget();
     }
 
+    /**
+     * The shared {@link TimeoutBudgets} behind the four budget accessors.
+     * Driver modules (e.g. the desktop session factory) use it to derive
+     * their own nested action/assertion budgets without resetting the case
+     * deadline.
+     */
+    public TimeoutBudgets timeoutBudgets() {
+        return budgets;
+    }
+
     /** Resource-ownership ledger for this case. */
     public ResourceLedger resources() {
         return resources;

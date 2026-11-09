@@ -110,14 +110,10 @@ public final class UiElement {
                     Map.of("role", String.valueOf(node.role()),
                             "name", String.valueOf(node.name())));
         }
-        List<String> args = new java.util.ArrayList<>();
-        args.add(command);
-        args.add(node.refId());
-        args.addAll(extraArgs);
         String scope = command + " " + node.describe();
         try {
-            CommandResult result = window.app().client().execute(args,
-                    TimeoutBudget.bounded(window.app().defaultBudget()));
+            CommandResult result = window.executeRefAction(command, node.refId(),
+                    extraArgs, window.actionBudget());
             return ActionResult.parse(result.data());
         } catch (DriverOperationError e) {
             throw DesktopErrors.map(e, scope);

@@ -1,14 +1,10 @@
 package dev.e2e.web;
 
 import dev.e2e.junit.CaseContext;
-import dev.e2e.junit.E2eExtension;
 import dev.e2e.junit.FailureEvidenceHooks;
 import dev.e2e.junit.SessionFactory;
-import org.junit.jupiter.api.extension.ExtensionContext;
-import org.junit.jupiter.api.extension.InvocationInterceptor;
-import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
+import dev.e2e.junit.SessionInstallingExtension;
 
-import java.lang.reflect.Method;
 import java.nio.file.Path;
 
 /**
@@ -23,10 +19,12 @@ import java.nio.file.Path;
  * — this extension is listed in {@code META-INF/services} and is a no-op for
  * invocations that have no E2E case context.
  *
- * <p>The factory is installed inside {@link #interceptTestMethod} — after
- * {@code @BeforeEach} callbacks and before parameter resolution/test body —
- * so it works regardless of extension callback ordering. An already-installed
- * web session factory (e.g. a custom one set in a test or {@code @BeforeEach})
+ * <p>The factory is installed inside the session-installing interceptor —
+ * after {@code @BeforeEach} callbacks and before parameter
+ * resolution/test body — for both plain and template
+ * ({@code @ParameterizedTest}/{@code @RepeatedTest}) invocations, so it
+ * works regardless of extension callback ordering. An already-installed web
+ * session factory (e.g. a custom one set in a test or {@code @BeforeEach})
  * is never overwritten.
  *
  * <p>Storage state for the auto-installed factory can be supplied globally via
@@ -36,7 +34,7 @@ import java.nio.file.Path;
  * state, install {@code new WebSessionFactory(path)} explicitly before the
  * first {@code webSession()} call.
  */
-public class WebExtension implements InvocationInterceptor {
+public class WebExtension extends SessionInstallingExtension {
 
     static {
         // Cross-cutting failure capture (screenshot, page URL, console/page
@@ -45,8 +43,6 @@ public class WebExtension implements InvocationInterceptor {
         FailureEvidenceHooks.add(WebFailureEvidence.INSTANCE);
     }
 
-    private final SessionFactory factory;
-
     /** Auto-detected/default constructor: storage state from sysprop/env. */
     public WebExtension() {
         this(defaultFactory());
@@ -54,10 +50,7 @@ public class WebExtension implements InvocationInterceptor {
 
     /** Extension bound to a specific session factory. */
     public WebExtension(SessionFactory factory) {
-        if (factory == null) {
-            throw new IllegalArgumentException("factory must not be null");
-        }
-        this.factory = factory;
+        super(factory);
     }
 
     private static SessionFactory defaultFactory() {
@@ -71,14 +64,13 @@ public class WebExtension implements InvocationInterceptor {
     }
 
     @Override
-    public void interceptTestMethod(Invocation<Void> invocation,
-                                     ReflectiveInvocationContext<Method> invocationContext,
-                                     ExtensionContext extensionContext) throws Throwable {
-        E2eExtension.currentContext(extensionContext).ifPresent(context -> {
-            if (!context.hasWebSessionFactory()) {
-                context.installWebSessionFactory(factory);
-            }
-        });
-        invocation.proceed();
+    protected boolean hasSessionFactory(CaseContext context) {
+        return context.hasWebSessionFactory();
+    }
+
+    @Override
+    protected void installSessionFactory(CaseContext context,
+                                         SessionFactory factory) {
+        context.installWebSessionFactory(factory);
     }
 }

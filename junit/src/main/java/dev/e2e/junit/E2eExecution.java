@@ -84,15 +84,15 @@ public final class E2eExecution {
                       int maxAttempts) {
 
         /** All results for one logical case ({@code caseId[paramKey]}). */
-        public List<CaseResult> resultsFor(String displayId) {
+        public List<CaseResult> resultsFor(String logicalCaseId) {
             return results.stream()
-                    .filter(r -> r.displayId().equals(displayId))
+                    .filter(r -> r.logicalCaseId().equals(logicalCaseId))
                     .toList();
         }
 
         /** The last emitted result for a logical case, if any. */
-        public java.util.Optional<CaseResult> finalResult(String displayId) {
-            List<CaseResult> matches = resultsFor(displayId);
+        public java.util.Optional<CaseResult> finalResult(String logicalCaseId) {
+            List<CaseResult> matches = resultsFor(logicalCaseId);
             return matches.isEmpty()
                     ? java.util.Optional.empty()
                     : java.util.Optional.of(matches.get(matches.size() - 1));

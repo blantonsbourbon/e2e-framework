@@ -95,6 +95,9 @@ public final class ConfigResolver {
                 resolveString(ConfigKeys.DRIVERS_PLAYWRIGHT_PATH, defaults.playwrightDriverPath(), effective),
                 resolveString(ConfigKeys.DRIVERS_AGENT_DESKTOP_PATH, defaults.agentDesktopPath(), effective),
                 resolveString(ConfigKeys.DRIVERS_AGENT_DESKTOP_STATE_DIR, defaults.agentDesktopStateDir(), effective),
+                resolveString(ConfigKeys.DRIVERS_AGENT_DESKTOP_VERSION, defaults.agentDesktopVersion(), effective),
+                resolveList(ConfigKeys.DRIVERS_AGENT_DESKTOP_PROTOCOL_VERSIONS,
+                        defaults.agentDesktopProtocolVersions(), effective),
                 resolveBoolean(ConfigKeys.DESKTOP_FOREGROUND_INPUT, defaults.desktopForegroundInput(), effective),
                 resolveDuration(ConfigKeys.DESKTOP_SESSION_LOCK_TIMEOUT, defaults.desktopSessionLockTimeout(), effective),
                 resolveString(ConfigKeys.DESKTOP_SESSION_LOCK_DIR, defaults.desktopSessionLockDir(), effective),
@@ -286,21 +289,8 @@ public final class ConfigResolver {
     }
 
     // ---- known keys ----
-
-    private static final java.util.Set<String> KNOWN_KEYS = java.util.Set.of(
-            ConfigKeys.RUN_TARGET, ConfigKeys.BASE_URL, ConfigKeys.BROWSER_NAME,
-            ConfigKeys.MODE, ConfigKeys.APP_PATH, ConfigKeys.APP_ARGS,
-            ConfigKeys.APP_ATTACH_EXISTING, ConfigKeys.WINDOW_TITLE,
-            ConfigKeys.WINDOW_APP_NAME, ConfigKeys.DRIVERS_PLAYWRIGHT_PATH,
-            ConfigKeys.DRIVERS_AGENT_DESKTOP_PATH,
-            ConfigKeys.DRIVERS_AGENT_DESKTOP_STATE_DIR,
-            ConfigKeys.DESKTOP_FOREGROUND_INPUT, ConfigKeys.DESKTOP_SESSION_LOCK_TIMEOUT,
-            ConfigKeys.DESKTOP_SESSION_LOCK_DIR, ConfigKeys.TIMEOUTS_ACTION,
-            ConfigKeys.TIMEOUTS_ASSERTION, ConfigKeys.TIMEOUTS_CASE,
-            ConfigKeys.TIMEOUTS_CLEANUP, ConfigKeys.EXECUTION_CONCURRENCY,
-            ConfigKeys.EXECUTION_MAX_RERUNS, ConfigKeys.EXECUTION_ALLOW_EMPTY,
-            ConfigKeys.RESULTS_DIRECTORY,
-            ConfigKeys.RESULTS_ALLURE_DIRECTORY, ConfigKeys.ATTACHMENTS_POLICY,
-            ConfigKeys.ATTACHMENTS_SENSITIVE_SCREENSHOTS,
-            ConfigKeys.WEB_TRACE, ConfigKeys.WEB_VIDEO);
+    // The canonical key set lives in ConfigKeys.ALL — declared once, next to
+    // the key constants, so adding a setting touches one list, not a second
+    // copy here.
+    private static final java.util.Set<String> KNOWN_KEYS = ConfigKeys.ALL;
 }

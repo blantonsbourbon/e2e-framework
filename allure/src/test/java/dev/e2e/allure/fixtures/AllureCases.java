@@ -63,6 +63,16 @@ public class AllureCases {
     }
 
     @Test
+    void frameworkAssertionFailure(CaseContext context) {
+        // dev.e2e.core.error.AssertionFailure is a RuntimeException (not an
+        // AssertionError) — the desktop Expectation path throws this type;
+        // the reporter must still map it to Allure "failed", not "broken".
+        throw new dev.e2e.core.error.AssertionFailure(
+                "expectation not satisfied within budget",
+                "ASSERTION_TIMEOUT", Map.of("subject", "demo-element"));
+    }
+
+    @Test
     void driverProtocolFailure() {
         throw new dev.e2e.core.error.DriverProtocolError("malformed envelope",
                 null, Map.of("command", "snapshot"));

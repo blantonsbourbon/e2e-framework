@@ -273,3 +273,46 @@ class ConfigResolverTest {
         assertFalse(config.sensitiveScreenshots());
     }
 }
+
+class ConfigKeysCoverageTest {
+
+    /**
+     * ConfigKeys.ALL is the single known-key list; every public String
+     * constant must be registered or case overrides would be rejected (or
+     * worse, accepted keys would be missing from the catalog).
+     */
+    @Test
+    void allKeyConstantsAreRegisteredInAll() throws Exception {
+        for (var field : ConfigKeys.class.getDeclaredFields()) {
+            if (field.getType() == String.class
+                    && java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                field.setAccessible(true);
+                String key = (String) field.get(null);
+                assertTrue(ConfigKeys.ALL.contains(key),
+                        "ConfigKeys." + field.getName() + " ('" + key
+                                + "') missing from ConfigKeys.ALL");
+            }
+        }
+    }
+
+    @Test
+    void newDesktopDriverKeysResolveThroughOverrides() {
+        E2eConfig config = ConfigResolver.of(Map.of(), Map.of(), Map.of())
+                .resolve(CaseOverrides.builder()
+                        .agentDesktopVersion("1.2.3")
+                        .agentDesktopProtocolVersions(List.of("2.6", "2.7"))
+                        .build());
+        assertEquals("1.2.3", config.agentDesktopVersion());
+        assertEquals(List.of("2.6", "2.7"), config.agentDesktopProtocolVersions());
+    }
+
+    @Test
+    void emptyProtocolVersionsAreRejected() {
+        ConfigError error = assertThrows(ConfigError.class,
+                () -> ConfigResolver.of(Map.of(), Map.of(),
+                        Map.of("drivers.agent-desktop.protocol-versions", ""))
+                        .resolve());
+        assertTrue(String.valueOf(error.context()).contains(
+                "drivers.agent-desktop.protocol-versions"));
+    }
+}

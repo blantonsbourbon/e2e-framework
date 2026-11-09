@@ -60,6 +60,8 @@ public final class CaseOverrides {
         public Builder playwrightDriverPath(String v) { return put(ConfigKeys.DRIVERS_PLAYWRIGHT_PATH, v); }
         public Builder agentDesktopPath(String v) { return put(ConfigKeys.DRIVERS_AGENT_DESKTOP_PATH, v); }
         public Builder agentDesktopStateDir(String v) { return put(ConfigKeys.DRIVERS_AGENT_DESKTOP_STATE_DIR, v); }
+        public Builder agentDesktopVersion(String v) { return put(ConfigKeys.DRIVERS_AGENT_DESKTOP_VERSION, v); }
+        public Builder agentDesktopProtocolVersions(List<String> v) { return put(ConfigKeys.DRIVERS_AGENT_DESKTOP_PROTOCOL_VERSIONS, v); }
         public Builder desktopForegroundInput(boolean v) { return put(ConfigKeys.DESKTOP_FOREGROUND_INPUT, v); }
         public Builder actionTimeout(Duration v) { return put(ConfigKeys.TIMEOUTS_ACTION, v); }
         public Builder assertionTimeout(Duration v) { return put(ConfigKeys.TIMEOUTS_ASSERTION, v); }

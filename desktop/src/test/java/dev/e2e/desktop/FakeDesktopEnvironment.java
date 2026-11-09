@@ -54,6 +54,7 @@ public final class FakeDesktopEnvironment {
             "drivers.agent-desktop.state-dir",
             "desktop.session-lock.dir",
             "e2e.desktop.assume-interactive",
+            "e2e.desktop.contract-test",
             "e2e.fixture.app-path"};
 
     private static Path root;
@@ -114,9 +115,12 @@ public final class FakeDesktopEnvironment {
                     root.toAbsolutePath().toString());
             System.setProperty("desktop.session-lock.dir",
                     lockDir.toAbsolutePath().toString());
-            // Headless Linux CI has no DISPLAY; declare the session
-            // interactive so DesktopPreflight exercises the fake driver.
+            // Headless Linux CI has no interactive Windows desktop; the
+            // contract-test scope marker (JVM system property only) lets
+            // DesktopPreflight exercise the fake driver — production Linux
+            // desktop selection still fails (A13).
             System.setProperty("e2e.desktop.assume-interactive", "true");
+            System.setProperty("e2e.desktop.contract-test", "true");
             System.setProperty(APP_PATH_PROPERTY, FIXTURE_APP);
         } catch (IOException e) {
             throw new UncheckedIOException("cannot install fake desktop env", e);

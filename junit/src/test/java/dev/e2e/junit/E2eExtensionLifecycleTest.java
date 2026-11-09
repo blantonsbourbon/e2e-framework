@@ -52,7 +52,7 @@ class E2eExtensionLifecycleTest {
         assertEquals(CaseResult.Outcome.PASSED, configured.outcome());
         assertNull(configured.errorKind());
         assertNull(configured.paramKey());
-        assertEquals("checkout.flow", configured.displayId());
+        assertEquals("checkout.flow", configured.logicalCaseId());
         assertNotNull(configured.startedAt());
         assertTrue(!configured.finishedAt().isBefore(configured.startedAt()));
 
@@ -272,7 +272,7 @@ class E2eExtensionLifecycleTest {
         for (CaseResult r : run.results()) {
             assertEquals("math.add", r.caseId());
             assertNotNull(r.paramKey(), "parameterized invocation needs param key");
-            assertTrue(r.displayId().startsWith("math.add["));
+            assertTrue(r.logicalCaseId().startsWith("math.add["));
         }
         assertEquals(3, run.results().stream().map(CaseResult::paramKey).distinct().count());
     }

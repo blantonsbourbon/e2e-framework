@@ -67,7 +67,7 @@ public final class DesktopWindow {
      * when absence must be meaningful.
      */
     public Snapshot snapshot() {
-        return snapshot(TimeoutBudget.bounded(app.defaultBudget()));
+        return snapshot(actionBudget());
     }
 
     public Snapshot snapshot(TimeoutBudget budget) {
@@ -183,8 +183,7 @@ public final class DesktopWindow {
                 "--app", app.name(), "--window-id", windowId));
         args.addAll(List.of(extra));
         try {
-            CommandResult result = app.client().execute(args,
-                    TimeoutBudget.bounded(app.defaultBudget()));
+            CommandResult result = app.client().execute(args, actionBudget());
             return ActionResult.parse(result.data());
         } catch (DriverOperationError e) {
             throw DesktopErrors.map(e, command + " " + windowId);
@@ -193,8 +192,37 @@ public final class DesktopWindow {
 
     // ---------- shared internals ----------
 
-    static TimeoutBudget defaultBudget(DesktopWindow window) {
-        return TimeoutBudget.bounded(window.app.defaultBudget());
+    /**
+     * Default budget for actions and observations issued through this
+     * window: {@code min(case remaining, timeouts.action)} for case-bound
+     * sessions, the per-call timeout cap for standalone use.
+     */
+    TimeoutBudget actionBudget() {
+        return app.budgets().action().get();
+    }
+
+    /**
+     * Default budget for {@link Expectation} polling:
+     * {@code min(case remaining, timeouts.assertion)} — assertions get their
+     * own configured cap, nested inside the remaining case budget.
+     */
+    TimeoutBudget assertionBudget() {
+        return app.budgets().assertion().get();
+    }
+
+    /**
+     * Package-private facade for element actions: assembles
+     * {@code command <refId> extraArgs...} and executes it through this
+     * window's app client under {@code budget}. Callers own retry policy and
+     * {@link ActionResult} parsing/error mapping.
+     */
+    CommandResult executeRefAction(String command, String refId,
+                                   List<String> extraArgs, TimeoutBudget budget) {
+        List<String> args = new ArrayList<>();
+        args.add(command);
+        args.add(refId);
+        args.addAll(extraArgs);
+        return app.client().execute(args, budget);
     }
 
     static void checkBudget(TimeoutBudget budget, String scope) {

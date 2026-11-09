@@ -128,6 +128,22 @@ class E2eAllureIntegrationTest {
     }
 
     @Test
+    void frameworkAssertionFailureMapsToFailed() {
+        // Regression: dev.e2e.core.error.AssertionFailure (thrown by
+        // desktop Expectation polling) is a RuntimeException — the official
+        // adapter would call it "broken"; the spec requires "failed".
+        Path dir = newResultsDir();
+        AllureFixtureRunner.runMethod(dir, AllureCases.class,
+                "frameworkAssertionFailure");
+        ResultFile result = AllureResultFiles.only(dir,
+                "frameworkAssertionFailure").orElseThrow();
+        assertEquals("failed", result.json().path("status").asText());
+        assertTrue(result.json().path("statusDetails").path("trace").asText()
+                .contains("AssertionFailure"),
+                "status details missing: " + result.json().path("statusDetails"));
+    }
+
+    @Test
     void environmentErrorMapsToBroken() {
         Path dir = newResultsDir();
         AllureFixtureRunner.runMethod(dir, AllureCases.class, "environmentFailure");

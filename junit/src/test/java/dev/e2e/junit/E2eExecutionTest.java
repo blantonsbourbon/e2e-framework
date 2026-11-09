@@ -165,7 +165,7 @@ class E2eExecutionTest {
         assertTrue(second.failure() instanceof AssertionError);
         assertEquals(first.failure().getMessage(),
                 second.failure().getMessage());
-        assertEquals(first.displayId(), second.displayId());
+        assertEquals(first.logicalCaseId(), second.logicalCaseId());
     }
 
     // ---- A17: zero selected cases ----

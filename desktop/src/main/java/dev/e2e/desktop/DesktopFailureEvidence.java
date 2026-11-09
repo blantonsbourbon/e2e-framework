@@ -1,8 +1,8 @@
 package dev.e2e.desktop;
 
 import dev.e2e.core.config.AttachmentPolicy;
-import dev.e2e.core.step.Evidence;
 import dev.e2e.junit.CaseContext;
+import dev.e2e.junit.FailureEvidenceCollector;
 import dev.e2e.junit.FailureEvidenceHook;
 
 import java.nio.charset.StandardCharsets;
@@ -65,10 +65,12 @@ public final class DesktopFailureEvidence implements FailureEvidenceHook {
 
         List<Throwable> problems = new ArrayList<>();
         // Cheap text evidence first; snapshots last (largest artifacts).
-        capture(context, problems, "desktop-actions.log", "text/plain",
-                "log", () -> diagnostics.actionSummary().getBytes(StandardCharsets.UTF_8));
-        capture(context, problems, "desktop-stderr.log", "text/plain",
-                "log", () -> diagnostics.stderrTail().getBytes(StandardCharsets.UTF_8));
+        FailureEvidenceCollector.capture(context, problems, "desktop-actions.log",
+                "text/plain", "log",
+                () -> diagnostics.actionSummary().getBytes(StandardCharsets.UTF_8));
+        FailureEvidenceCollector.capture(context, problems, "desktop-stderr.log",
+                "text/plain", "log",
+                () -> diagnostics.stderrTail().getBytes(StandardCharsets.UTF_8));
         // UIA snapshots may render credential-bearing controls; like
         // screenshots they are suppressed when sensitive evidence capture is
         // disabled (attachments.sensitive-screenshots=false).
@@ -77,37 +79,14 @@ public final class DesktopFailureEvidence implements FailureEvidenceHook {
             for (Map.Entry<String, String> snapshot : diagnostics.snapshots().entrySet()) {
                 index++;
                 String key = snapshot.getKey();
-                capture(context, problems,
+                FailureEvidenceCollector.capture(context, problems,
                         "desktop-snapshot-" + index + "-" + fileSafe(key) + ".json",
                         "application/json", "snapshot",
                         () -> snapshot.getValue().getBytes(StandardCharsets.UTF_8));
             }
         }
 
-        if (!problems.isEmpty()) {
-            IllegalStateException aggregate = new IllegalStateException(
-                    "Desktop failure evidence partially captured ("
-                            + problems.size() + " artifact(s) failed)");
-            problems.forEach(aggregate::addSuppressed);
-            throw aggregate;
-        }
-    }
-
-    private static void capture(CaseContext context, List<Throwable> problems,
-                                String name, String mediaType,
-                                ThrowingBytes supplier) {
-        capture(context, problems, name, mediaType, "other", supplier);
-    }
-
-    private static void capture(CaseContext context, List<Throwable> problems,
-                                String name, String mediaType, String kind,
-                                ThrowingBytes supplier) {
-        try {
-            context.attachEvidence(Evidence.of(name, mediaType, kind,
-                    supplier.get(), false));
-        } catch (Throwable t) {
-            problems.add(t);
-        }
+        FailureEvidenceCollector.rethrowIfAny(problems, "Desktop");
     }
 
     /** Reduces a {@code app/windowId} key to a safe attachment-name fragment. */
@@ -115,10 +94,5 @@ public final class DesktopFailureEvidence implements FailureEvidenceHook {
         String slug = key == null ? "unknown"
                 : key.replaceAll("[^A-Za-z0-9._-]+", "_");
         return slug.length() <= 80 ? slug : slug.substring(0, 80);
-    }
-
-    @FunctionalInterface
-    private interface ThrowingBytes {
-        byte[] get() throws Exception;
     }
 }

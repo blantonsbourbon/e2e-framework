@@ -146,72 +146,63 @@ public record AgentDesktopConfig(
         return new AgentDesktopConfig(
                 Paths.get(binary), prefix, null, config.actionTimeout(),
                 stateDir, DEFAULT_MAX_STDOUT_BYTES, DEFAULT_MAX_STDERR_BYTES,
-                DEFAULT_SUPPORTED_PROTOCOL_VERSIONS, null, Map.of(),
-                config.desktopForegroundInput(),
+                Set.copyOf(config.agentDesktopProtocolVersions()),
+                config.agentDesktopVersion(),
+                Map.of(), config.desktopForegroundInput(),
                 config.desktopSessionLockTimeout(), lockDir);
     }
 
+    // ---------- with* modifiers ----------
+    //
+    // Every modifier funnels through {@link #copy()} — a private mutable
+    // snapshot of this record — so each public method is a one-line field
+    // update and the 13-arg canonical constructor is invoked in exactly one
+    // place ({@link With#build()}).
+
+    private With copy() {
+        return new With(this);
+    }
+
+    private AgentDesktopConfig mutate(java.util.function.Consumer<With> change) {
+        With w = copy();
+        change.accept(w);
+        return w.build();
+    }
+
     public AgentDesktopConfig withPrefixArguments(List<String> args) {
-        return new AgentDesktopConfig(executable, args, workingDirectory, callTimeout,
-                stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.prefixArguments = args);
     }
 
     public AgentDesktopConfig withWorkingDirectory(Path dir) {
-        return new AgentDesktopConfig(executable, prefixArguments, dir, callTimeout,
-                stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.workingDirectory = dir);
     }
 
     public AgentDesktopConfig withCallTimeout(Duration timeout) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                timeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.callTimeout = timeout);
     }
 
     public AgentDesktopConfig withStateDirectory(Path dir) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, dir, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.stateDirectory = dir);
     }
 
     public AgentDesktopConfig withMaxStdoutBytes(int bytes) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, bytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.maxStdoutBytes = bytes);
     }
 
     public AgentDesktopConfig withMaxStderrBytes(int bytes) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, bytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.maxStderrBytes = bytes);
     }
 
     public AgentDesktopConfig withSupportedProtocolVersions(Set<String> versions) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                versions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.supportedProtocolVersions = versions);
     }
 
     public AgentDesktopConfig withExpectedBinaryVersion(String version) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, version, environment,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.expectedBinaryVersion = version);
     }
 
     public AgentDesktopConfig withEnvironment(Map<String, String> env) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, env,
-                foregroundInput, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> w.environment = env);
     }
 
     /**
@@ -222,29 +213,62 @@ public record AgentDesktopConfig(
      * if it was added manually).
      */
     public AgentDesktopConfig withForegroundInput(boolean enabled) {
-        List<String> prefix = prefixArguments;
-        if (enabled && !prefix.contains("--headed")) {
-            List<String> next = new java.util.ArrayList<>(prefix);
-            next.add("--headed");
-            prefix = List.copyOf(next);
-        }
-        return new AgentDesktopConfig(executable, prefix, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                enabled, sessionLockTimeout, sessionLockDir);
+        return mutate(w -> {
+            if (enabled && !w.prefixArguments.contains("--headed")) {
+                List<String> next = new java.util.ArrayList<>(w.prefixArguments);
+                next.add("--headed");
+                w.prefixArguments = List.copyOf(next);
+            }
+            w.foregroundInput = enabled;
+        });
     }
 
     public AgentDesktopConfig withSessionLockTimeout(Duration timeout) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, timeout, sessionLockDir);
+        return mutate(w -> w.sessionLockTimeout = timeout);
     }
 
     public AgentDesktopConfig withSessionLockDir(Path dir) {
-        return new AgentDesktopConfig(executable, prefixArguments, workingDirectory,
-                callTimeout, stateDirectory, maxStdoutBytes, maxStderrBytes,
-                supportedProtocolVersions, expectedBinaryVersion, environment,
-                foregroundInput, sessionLockTimeout, dir);
+        return mutate(w -> w.sessionLockDir = dir);
+    }
+
+    /** Mutable field bag mirroring the record components; see {@link #copy()}. */
+    private static final class With {
+        Path executable;
+        List<String> prefixArguments;
+        Path workingDirectory;
+        Duration callTimeout;
+        Path stateDirectory;
+        int maxStdoutBytes;
+        int maxStderrBytes;
+        Set<String> supportedProtocolVersions;
+        String expectedBinaryVersion;
+        Map<String, String> environment;
+        boolean foregroundInput;
+        Duration sessionLockTimeout;
+        Path sessionLockDir;
+
+        With(AgentDesktopConfig c) {
+            executable = c.executable;
+            prefixArguments = c.prefixArguments;
+            workingDirectory = c.workingDirectory;
+            callTimeout = c.callTimeout;
+            stateDirectory = c.stateDirectory;
+            maxStdoutBytes = c.maxStdoutBytes;
+            maxStderrBytes = c.maxStderrBytes;
+            supportedProtocolVersions = c.supportedProtocolVersions;
+            expectedBinaryVersion = c.expectedBinaryVersion;
+            environment = c.environment;
+            foregroundInput = c.foregroundInput;
+            sessionLockTimeout = c.sessionLockTimeout;
+            sessionLockDir = c.sessionLockDir;
+        }
+
+        AgentDesktopConfig build() {
+            return new AgentDesktopConfig(executable, prefixArguments,
+                    workingDirectory, callTimeout, stateDirectory,
+                    maxStdoutBytes, maxStderrBytes, supportedProtocolVersions,
+                    expectedBinaryVersion, environment, foregroundInput,
+                    sessionLockTimeout, sessionLockDir);
+        }
     }
 }

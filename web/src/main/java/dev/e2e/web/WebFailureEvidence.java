@@ -1,8 +1,8 @@
 package dev.e2e.web;
 
 import dev.e2e.core.config.AttachmentPolicy;
-import dev.e2e.core.step.Evidence;
 import dev.e2e.junit.CaseContext;
+import dev.e2e.junit.FailureEvidenceCollector;
 import dev.e2e.junit.FailureEvidenceHook;
 
 import java.nio.charset.StandardCharsets;
@@ -52,10 +52,12 @@ public final class WebFailureEvidence implements FailureEvidenceHook {
         }
 
         List<Throwable> problems = new ArrayList<>();
-        capture(context, problems, "failure-page-url.txt", "text/plain",
+        FailureEvidenceCollector.capture(context, problems, "failure-page-url.txt",
+                "text/plain",
                 () -> (session.page().url() + "\n")
                         .getBytes(StandardCharsets.UTF_8));
-        capture(context, problems, "failure-console.log", "text/plain",
+        FailureEvidenceCollector.capture(context, problems, "failure-console.log",
+                "text/plain",
                 () -> consoleLog(session).getBytes(StandardCharsets.UTF_8));
         // Screenshot last: it is the most likely capture to fail (e.g. a
         // crashed renderer), and the cheap text evidence is already attached.
@@ -63,34 +65,12 @@ public final class WebFailureEvidence implements FailureEvidenceHook {
         // pixels may show credentials that cannot be reliably redacted
         // (spec: 无法可靠脱敏时不采集该附件).
         if (context.config().sensitiveScreenshots()) {
-            capture(context, problems, "failure-screenshot.png", "image/png",
-                    "screenshot", session.page()::screenshot);
+            FailureEvidenceCollector.capture(context, problems,
+                    "failure-screenshot.png", "image/png", "screenshot",
+                    session.page()::screenshot);
         }
 
-        if (!problems.isEmpty()) {
-            IllegalStateException aggregate = new IllegalStateException(
-                    "Web failure evidence partially captured ("
-                            + problems.size() + " artifact(s) failed)");
-            problems.forEach(aggregate::addSuppressed);
-            throw aggregate;
-        }
-    }
-
-    private static void capture(CaseContext context, List<Throwable> problems,
-                                String name, String mediaType,
-                                ThrowingBytes supplier) {
-        capture(context, problems, name, mediaType, "other", supplier);
-    }
-
-    private static void capture(CaseContext context, List<Throwable> problems,
-                                String name, String mediaType, String kind,
-                                ThrowingBytes supplier) {
-        try {
-            context.attachEvidence(Evidence.of(name, mediaType, kind,
-                    supplier.get(), false));
-        } catch (Throwable t) {
-            problems.add(t);
-        }
+        FailureEvidenceCollector.rethrowIfAny(problems, "Web");
     }
 
     private static String consoleLog(WebSession session) {
@@ -110,10 +90,5 @@ public final class WebFailureEvidence implements FailureEvidenceHook {
             errors.forEach(line -> sb.append(line).append('\n'));
         }
         return sb.toString();
-    }
-
-    @FunctionalInterface
-    private interface ThrowingBytes {
-        byte[] get() throws Exception;
     }
 }

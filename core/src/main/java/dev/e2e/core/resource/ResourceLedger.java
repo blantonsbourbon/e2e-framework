@@ -35,10 +35,19 @@ public final class ResourceLedger {
         register(new ResourceRecord(kind, name, Ownership.FRAMEWORK_OWNED, closeable));
     }
 
+    /**
+     * Records a user-provided resource (attached app, external session,
+     * pre-existing fixture handle) for ownership reporting. User-provided
+     * records are <b>never</b> auto-closed by {@link #closeAll} — this is
+     * the public API for consumers integrating externally-owned resources
+     * into the case ledger; the 3-arg overload additionally keeps an
+     * optional close handle for explicit (non-automatic) cleanup.
+     */
     public void registerUserProvided(String kind, String name) {
         register(new ResourceRecord(kind, name, Ownership.USER_PROVIDED, null));
     }
 
+    /** As {@link #registerUserProvided(String, String)} with a close handle. */
     public void registerUserProvided(String kind, String name, AutoCloseable handle) {
         register(new ResourceRecord(kind, name, Ownership.USER_PROVIDED, handle));
     }

@@ -18,8 +18,19 @@ How to write and run desktop E2E cases with this framework.
    |---|---|
    | `drivers.agent-desktop.path` | agent-desktop binary (required for desktop cases) |
    | `drivers.agent-desktop.state-dir` | dedicated `AGENT_DESKTOP_HOME` state dir |
+   | `drivers.agent-desktop.version` | optional exact binary version pin (preflight rejects mismatches) |
+   | `drivers.agent-desktop.protocol-versions` | comma-separated accepted envelope protocol versions (default `2.6`) |
    | `desktop.foreground-input` | allow keyboard/mouse-level ops (`type`, `right-click`, …); requires `mode=headed` |
    | `desktop.session-lock.timeout` / `.dir` | cross-process desktop mutex bounds |
+   | `app.path` / `app.args` | application to launch and its arguments (`DesktopSession.launchConfiguredApp()`) |
+   | `app.attach-existing` | `true` lets `launch` attach to a running instance; `false` (default) forces `--no-attach` |
+   | `window.title` / `window.app-name` | window title for `configuredWindow(app)`; app name for `attachConfiguredApp()` |
+
+   `base.url` stays web-side: cross-end cases read it from
+   `context.config().baseUrl()` — the desktop launch path does not consume
+   it. All desktop action/assertion defaults are nested budgets
+   (`min(case remaining, timeouts.action|assertion)`), so `timeouts.case`
+   bounds the whole desktop flow too.
 
 4. Select desktop explicitly: `@E2eCase(requires = CaseRequirement.DESKTOP)`
    or `@Tag("desktop")`. On an unsupported environment the case **fails**
@@ -32,6 +43,10 @@ How to write and run desktop E2E cases with this framework.
 @Test
 void saveName(CaseContext context) throws Exception {
     DesktopSession session = (DesktopSession) context.desktopSession();
+    // Config-driven variant (app.path/app.args/app.attach-existing +
+    // window.title/window.app-name from e2e.properties/env/sysprops):
+    //   DesktopApp app = session.launchConfiguredApp();   // or attachConfiguredApp()
+    //   DesktopWindow window = session.configuredWindow(app);
     DesktopApp app = session.launchApp(LaunchSpec.of("C:\\apps\\Fixture.exe"));
     DesktopWindow window = app.windowByTitle("E2E Fixture");
 
