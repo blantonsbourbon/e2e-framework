@@ -3,6 +3,7 @@ package dev.e2e.desktop;
 import dev.e2e.core.scope.CaseScope;
 import dev.e2e.junit.CaseContext;
 import dev.e2e.junit.E2eExtension;
+import dev.e2e.junit.FailureEvidenceHooks;
 import dev.e2e.junit.SessionFactory;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
@@ -40,6 +41,13 @@ import java.lang.reflect.Method;
  * {@code DesktopSupport} preflight during init.
  */
 public class DesktopExtension implements InvocationInterceptor {
+
+    static {
+        // Cross-cutting failure capture (action summary, driver stderr tail,
+        // last UIA snapshots) for every failed case in this JVM. The hook is
+        // a no-op for cases without a live desktop session.
+        FailureEvidenceHooks.add(DesktopFailureEvidence.INSTANCE);
+    }
 
     private final SessionFactory factory;
 

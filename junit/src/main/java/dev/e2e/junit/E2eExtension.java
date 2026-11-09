@@ -223,9 +223,17 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
 
             List<Throwable> diagnostics = new ArrayList<>();
 
-            // Failure evidence while sessions/resources are still alive.
-            if (primary != null) {
-                runFailureEvidenceHooks(execution, primary, diagnostics);
+            // Failure/cancellation evidence while sessions/resources are
+            // still alive. Aborted (cancelled/assumption-skipped) cases get
+            // best-effort evidence too — the spec requires 尽力采证 on every
+            // non-clean path before bounded cleanup.
+            Throwable evidenceFailure = primary;
+            if (evidenceFailure == null
+                    && outcome == CaseResult.Outcome.SKIPPED) {
+                evidenceFailure = watcherFailure;
+            }
+            if (evidenceFailure != null) {
+                runFailureEvidenceHooks(execution, evidenceFailure, diagnostics);
             }
 
             // Bounded cleanup on every path: success, failure, assumption-skip.
