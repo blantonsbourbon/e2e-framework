@@ -1,0 +1,23 @@
+plugins { id 'application' }
+repositories {
+    maven { url = uri(providers.gradleProperty('e2eRepository').get()) }
+    mavenCentral()
+}
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+dependencies {
+    implementation 'dev.e2e:e2e-web:0.1.0-SNAPSHOT'
+    implementation 'dev.e2e:e2e-junit:0.1.0-SNAPSHOT'
+    implementation 'dev.e2e:e2e-allure:0.1.0-SNAPSHOT'
+    runtimeOnly 'org.junit.jupiter:junit-jupiter-engine:5.12.2'
+}
+application { mainClass = 'dev.e2e.consumer.WebConsumer' }
+tasks.register('verifyConsumer') {
+    dependsOn 'run'
+    doLast {
+        def dependencies = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts
+        if (dependencies.any { it.moduleVersion.id.name == 'e2e-desktop' }) {
+            throw new GradleException('Web-only consumer must not resolve Desktop')
+        }
+    }
+}

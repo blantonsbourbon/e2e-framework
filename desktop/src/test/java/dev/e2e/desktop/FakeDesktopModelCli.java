@@ -19,7 +19,7 @@ public final class FakeDesktopModelCli {
             case "version" -> data = "{\"version\":\"1.2.0\",\"target\":\"x86_64\",\"os\":\"linux\"}";
             case "launch" -> {
                 require(flags.containsAll(List.of("--no-attach", "--arg=--fixture", "--arg=literal value")));
-                require(flags.get(0).endsWith("C:/Fixture App/fixture.exe"));
+                require(flags.get(0).replace('\\', '/').endsWith("C:/Fixture App/fixture.exe"));
                 data = "{\"app\":\"Fixture\",\"pid\":42,\"process_instance\":\"boot:42\"}";
             }
             case "list-apps" -> data = "{\"apps\":[{\"name\":\"Fixture\",\"pid\":42,\"process_instance\":\"boot:42\"}]}";
@@ -134,6 +134,7 @@ public final class FakeDesktopModelCli {
         if (command.equals("snapshot") && Set.of("submit", "close").contains(scenario)) {
             data = data.substring(0, data.length()-3) + ",{\"role\":\"button\",\"name\":\"Submit\",\"ref_id\":\"@s" + Files.readString(root.resolve("snapshot-count")) + ":e2\"}]}}";
         }
+        if (command.equals("snapshot") && scenario.equals("sensitive")) value = System.getenv("TICKET14_DESKTOP_PASSWORD");
         if (command.equals("snapshot")) data = data.replace("\"value\":\"before\"", "\"value\":\"" + value + "\"");
         if (command.equals("check") && scenario.equals("semantic-malformed")) data = data.replace("\"action\":\"check\"", "\"action\":\"click\"");
         if (command.equals("snapshot") && scenario.equals("depth") && flags.contains("--max-depth"))

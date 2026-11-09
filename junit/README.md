@@ -26,13 +26,50 @@ static E2eExtension e2e = E2eExtension.builder()
     .build();
 ```
 
-Resolution uses Core's precedence: case overrides, JVM properties, environment variables, environment config, defaults. Resolve happens once before per-test initialization. A fresh scope, session registry, execution UUID and deadlines are created for every invocation. The extension does not implement automatic retries; attempt is currently one. It never silently reruns a business action.
+Resolution uses Core's precedence: case overrides, JVM properties, environment variables, environment config, defaults. Resolve happens once before per-test initialization. A fresh scope, session registry, execution UUID and deadlines are created for every invocation. The extension reads its one-based attempt from the request configuration parameter `e2e.attempt`, defaulting to one for ordinary IDE/Gradle runs. The public launcher below owns explicit whole-case retries. No driver action is automatically replayed.
 
 ## Identity and selection
 
 Prefer an explicit, nonblank `@CaseId` on each test method. The fallback is the fully qualified Java method signature. Ordinary tests have an empty parameter key. For parameterized cases, supply a stable first argument and use `@ParameterizedTest(name = "{0}")`; the invocation display name is the parameter key. Choose unique, non-sensitive keys that do not include timestamps, temporary paths, run IDs or mutable object `toString()` output. The key, case ID and attempt are separate from the execution UUID.
 
 Use standard JUnit `@Tag`, class/method selectors and parameterized invocation selectors. The framework does not replace discovery or filtering. No lifecycle runs for an unselected test. The extension validates the selected `run.target`; default is Web. Desktop selection without a Desktop provider fails with `EnvironmentException`, and installed Desktop providers must fail their preflight for unsupported environments. These conditions are failures, never assumption skips. Tagging a test `desktop` alone does not set its run target: configure `run.target=desktop` or `cross_platform` for the corresponding selection.
+
+## Explicit execution and reruns
+
+```java
+var run = JUnitLauncher.builder()
+    .selectors(DiscoverySelectors.selectClass(CheckoutTest.class))
+    .filters(TagFilter.includeTags("smoke"))
+    .retries(1)       // additional whole-case attempts; default zero
+    .parallelism(2)   // actual fixed JUnit worker pool; default one
+    .build().execute();
+if (!run.successful()) throw new AssertionError("E2E run failed");
+```
+
+The selectors and filters are standard JUnit Platform objects. `selectMethod`, `selectUniqueId`, and `selectIteration(selectMethod(...), index)` work; iteration indexes are zero based. `configurationParameters(Map<String,String>)` supplies other request-local JUnit settings. Keep service auto-registration enabled for the official Allure integration.
+
+The immutable `Result` exposes `attempts()`, `successful()` and `exitCode()`. Each `Attempt` exposes its number, actual selected count, invocation outcomes and container failures. Every `Invocation` retains its JUnit unique ID, display name, status and original failure. Failed invocation IDs alone select the next attempt, after the previous attempt's cleanup and result writing finish. The final outcome of each invocation decides the run exit code; earlier failures remain visible in the returned attempts and Allure. Disabled/aborted cases are not retried. Discovery/container failures remain failures. The extension's `CaseResult` still exposes the original failure and original cause in memory.
+
+`retry.count` / `parallelism` system properties and environment variables supply launcher defaults; builder values take precedence. The launcher carries the effective policy and attempt in its own JUnit request, and snapshots that policy in each case. An extension cannot change a running launcher's worker count. Ordinary IDE/Gradle execution does not automatically add retries merely because a case config stores `retry.count`.
+
+An empty discovered plan throws `IllegalStateException("Zero selected cases")`. Parameterized templates can discover zero leaves and still contain tests, so the launcher also verifies actual selected invocations after execution. Intentionally disabled cases and skipped/aborted templates count as selected, even if JUnit creates no leaf invocations for that template. A failed parameter source with no invocations remains a failing run.
+
+Retries replay the **whole case**, including setup and business writes. Enable them only for work whose repetition is acceptable. Parameter sources must be deterministic across attempts, and parameter display keys must be unique and non-sensitive; invocation unique IDs are selection addresses, while the explicit case ID and key own long-term history.
+
+From a consumer's runtime classpath, including its tests and Jupiter engine:
+
+```sh
+java -cp "$TEST_RUNTIME_CLASSPATH" dev.e2e.junit.JUnitLauncher \
+  --class example.CheckoutTest --tag smoke --retries 1 --parallelism 2
+```
+
+`--method 'example.CheckoutTest#method'` selects a method. Repeated `--class`/`--method` options add selectors; repeated tags add normal JUnit include-tag filters. Unknown options, absent selections and failed runs exit nonzero. The CLI prints only a safe summary; each attempt's detailed diagnostic evidence remains in the report.
+
+## Sensitive scopes
+
+Set `E2E_SENSITIVE_ENVIRONMENT=LOGIN_PASSWORD,API_TOKEN` (or `-De2e.sensitive.environment=...`) to declare environment variable **names**, and inject their values through the process environment. Declare shared fixture privacy at process scope before launching JUnit. `sensitive.parameters` removes named parameters before serialization; `evidence.sensitive=true` explicitly suppresses unsafe media even without named values.
+
+Known credential values are redacted from framework diagnostic text and a safe throwable graph is passed to JUnit/Gradle rendering. The original throwable remains available only in the public in-memory result; consumer listeners must handle it as sensitive. This does not intercept arbitrary user `System.out`, third-party debug logging, user-written files, or secrets transformed with an unknown encoding. Keep credentials out of case IDs, parameter keys and direct prints. Configure privacy before initialization; suppress unknown-content evidence when reliable redaction is unavailable.
 
 ## Core session SPI for Web and Desktop adapters
 

@@ -8,6 +8,7 @@ import java.util.*;
 /** Case-local diagnostics registered before native preflight, never creating business sessions. */
 final class DesktopDiagnostics implements CaseLifecycle {
     private final CaseScope scope;
+    private final Privacy privacy;
     private DesktopCli cli;
     private String snapshot;
     private String application;
@@ -17,6 +18,7 @@ final class DesktopDiagnostics implements CaseLifecycle {
 
     private DesktopDiagnostics(CaseScope scope) {
         this.scope = scope;
+        this.privacy = Privacy.from(scope.config());
         scope.registerLifecycle(this);
     }
     static DesktopDiagnostics install(CaseScope scope) {
@@ -36,7 +38,7 @@ final class DesktopDiagnostics implements CaseLifecycle {
             record(stderr, result.output().stderr());
             if (command.equals("snapshot") && collect(ConfigKeys.EVIDENCE_SNAPSHOTS)) {
                 JsonNode data = result.data();
-                snapshot = data.toString(); // Retain even a partial observation for diagnosis.
+                snapshot = privacy.redact(data.toString()); // Retain even a partial observation for diagnosis.
             }
             if (command.equals("snapshot") && collect(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
                 int appFlag = arguments.indexOf("--app"), windowFlag = arguments.indexOf("--window-id");
@@ -53,11 +55,13 @@ final class DesktopDiagnostics implements CaseLifecycle {
         }
     }
     private boolean collect(ConfigKey<Boolean> kind) {
-        return scope.config().get(ConfigKeys.EVIDENCE_POLICY) != EvidencePolicy.NONE && scope.config().get(kind);
+        return scope.config().get(ConfigKeys.EVIDENCE_POLICY) != EvidencePolicy.NONE && scope.config().get(kind)
+            && (kind != ConfigKeys.EVIDENCE_SCREENSHOTS || !privacy.sensitive());
     }
     private void record(List<String> buffer, String value) {
         if (!collect(ConfigKeys.EVIDENCE_LOGS) || value == null || value.isEmpty()) return;
         if (buffer.size() == 256) buffer.remove(0);
+        value = privacy.redact(value);
         buffer.add(value.substring(0, Math.min(value.length(), 4096)));
     }
     @Override public void beforeCleanup(CaseScope owner, Throwable failure, TimeoutBudget budget, EvidenceSink sink) {

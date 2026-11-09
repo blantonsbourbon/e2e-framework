@@ -42,7 +42,8 @@ public final class AllureCaseListener implements CaseListener {
     }
     @Override public void attach(EvidenceDescription evidence) throws IOException {
         var state = current();
-        var attachment = new Attachment().setName(evidence.name()).setType(evidence.mediaType())
+        if (!state.privacy.permits(evidence.mediaType())) return;
+        var attachment = new Attachment().setName(state.privacy.redact(evidence.name())).setType(evidence.mediaType())
             .setSource(UUID.randomUUID() + "-attachment" + (evidence.extension().isBlank() ? "" : "." + evidence.extension().replaceFirst("^\\.", "")));
         if (evidence.stepId() == null) {
             Allure.getLifecycle().updateTestCase(state.uuid, result -> result.getAttachments().add(attachment));
@@ -80,6 +81,10 @@ public final class AllureCaseListener implements CaseListener {
         return Allure.getLifecycle().getCurrentTestCase().orElseThrow(
             () -> new IllegalStateException("Official Allure JUnit adapter is not active; keep JUnit listener auto-registration enabled"));
     }
+    static Privacy currentPrivacy() {
+        var stack = CURRENT.get();
+        return stack.isEmpty() ? Privacy.process() : stack.peek().privacy;
+    }
     static Path currentDirectory() {
         var stack = CURRENT.get();
         return stack.isEmpty() ? ShardResultsWriter.defaultDirectory() : stack.peek().directory;
@@ -89,6 +94,7 @@ public final class AllureCaseListener implements CaseListener {
         final CaseConfig config;
         final Path directory;
         final Set<String> sensitive = new HashSet<>();
+        final Privacy privacy;
         final Map<String, StepResult> steps = new HashMap<>();
         final String shard = ShardResultsWriter.shard();
         final String node = System.getProperty("e2e.allure.node", System.getenv().getOrDefault("HOSTNAME", "unknown"));
@@ -96,6 +102,7 @@ public final class AllureCaseListener implements CaseListener {
         CaseResult result;
         State(String uuid, CaseConfig config) {
             this.uuid = uuid; this.config = config;
+            privacy = config == null ? Privacy.process() : Privacy.from(config);
             directory = ShardResultsWriter.directory(config == null ? ShardResultsWriter.defaultBase() : config.get(ConfigKeys.RESULTS_DIRECTORY), shard);
             if (config != null) config.get(ConfigKeys.SENSITIVE_PARAMETERS).forEach(key -> sensitive.add(key.toLowerCase(Locale.ROOT)));
             else Collections.addAll(sensitive, System.getProperty("e2e.sensitive.parameters", "").toLowerCase(Locale.ROOT).split(","));
@@ -109,11 +116,11 @@ public final class AllureCaseListener implements CaseListener {
             String target = config == null ? "unknown" : config.get(ConfigKeys.RUN_TARGET).name();
             String browser = config == null || !config.get(ConfigKeys.RUN_TARGET).usesWeb() ? "none" : config.get(ConfigKeys.WEB_BROWSER).name();
             test.setTestCaseId(hash(result.caseId()));
-            test.setHistoryId(hash(result.caseId(), result.parameterKey(), target, browser));
+            test.setHistoryId(hash(result.caseId(), result.parameterKey(), target, browser, platform()));
             label(test, "caseId", result.caseId()); label(test, "parameterKey", result.parameterKey());
             label(test, "attempt", Integer.toString(result.attempt())); label(test, "executionId", result.executionId().toString());
             label(test, "runId", ShardResultsWriter.RUN_ID); label(test, "shard", shard); label(test, "node", node); label(test, "source", source);
-            label(test, "target", target); label(test, "browser", browser); label(test, "os", System.getProperty("os.name"));
+            label(test, "target", target); label(test, "browser", browser); label(test, "os", platform());
             if (result.failurePhase() != null) label(test, "failurePhase", result.failurePhase().name());
             test.getParameters().removeIf(parameter -> sensitive.contains(parameter.getName().toLowerCase(Locale.ROOT)));
             filter(test.getSteps());
@@ -124,6 +131,13 @@ public final class AllureCaseListener implements CaseListener {
                 filter(step.getSteps());
             }
         }
+    }
+    private static String platform() {
+        String os = System.getProperty("os.name", "unknown").toLowerCase(Locale.ROOT);
+        if (os.startsWith("windows")) return "windows";
+        if (os.contains("linux")) return "linux";
+        if (os.contains("mac") || os.contains("darwin")) return "macos";
+        return os.replaceAll("[^a-z0-9]+", "-");
     }
     private static void label(TestResult test, String name, String value) {
         test.getLabels().removeIf(label -> label.getName().equals(name));

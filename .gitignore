@@ -12,3 +12,4 @@ playwright-report/
 fixtures/windows/**/bin/
 fixtures/windows/**/obj/
 artifacts/
+verification/consumer/target/

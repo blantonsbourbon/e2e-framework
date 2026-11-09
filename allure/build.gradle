@@ -12,7 +12,7 @@ dependencies {
     api libs.allure.java.commons
     runtimeOnly libs.allure.junit5
     implementation libs.junit.platform.launcher
-    testImplementation libs.jackson.databind
+    implementation libs.jackson.databind
     allureCommandline "io.qameta.allure:allure-commandline:${libs.versions.allure.cli.get()}@zip"
 }
 
@@ -23,23 +23,44 @@ def unpackAllure = tasks.register('unpackAllure', Sync) {
     into cliDirectory
 }
 
+def resultsRoot = provider { rootProject.file(providers.gradleProperty('allureResults').getOrElse('build/allure-results')) }
+def mergedDirectory = layout.buildDirectory.dir('merged-allure-results')
+def mergeAllureResults = tasks.register('mergeAllureResults', JavaExec) {
+    group = 'verification'
+    description = 'Validate and merge a closed set of Allure shards without overwriting distinct attempts.'
+    dependsOn tasks.named('classes')
+    mainClass = 'dev.e2e.allure.ResultShardMerger'
+    classpath = sourceSets.main.runtimeClasspath
+    inputs.dir(resultsRoot).optional()
+    outputs.dir(mergedDirectory)
+    doFirst {
+        def merged = mergedDirectory.get().asFile
+        def shards = fileTree(resultsRoot.get()).matching {
+            include '**/*-result.json', '**/*-container.json'
+        }.files.findAll { !it.toPath().startsWith(merged.toPath()) }
+            .collect { it.parentFile }.unique().sort()
+        if (shards.empty) throw new GradleException("No Allure results under ${resultsRoot.get()}")
+        // The merger publishes only to an absent directory; this task owns this build output.
+        delete merged
+        args = [merged.absolutePath] + shards.collect { it.absolutePath }
+    }
+}
+
 tasks.register('allureReport', JavaExec) {
     group = 'verification'
-    description = 'Generate HTML from all isolated Allure shards, even after a failed test task.'
-    dependsOn unpackAllure
+    description = 'Generate HTML from validated merged Allure shards, even after a failed test task.'
+    dependsOn unpackAllure, mergeAllureResults
     mainClass = 'io.qameta.allure.CommandLine'
     classpath = files(provider {
         fileTree(cliDirectory.get().asFile).matching { include '**/lib/*.jar' }.files + new File(cliDirectory.get().asFile, "allure-${libs.versions.allure.cli.get()}/lib/config")
     })
-    inputs.dir(provider { rootProject.file(providers.gradleProperty('allureResults').getOrElse('build/allure-results')) }).optional()
+    inputs.dir(mergedDirectory)
     outputs.dir(layout.buildDirectory.dir('allure-report'))
     doFirst {
         def cliHome = new File(cliDirectory.get().asFile, "allure-${libs.versions.allure.cli.get()}")
         environment 'APP_HOME', cliHome.absolutePath
-        def resultsRoot = rootProject.file(providers.gradleProperty('allureResults').getOrElse('build/allure-results'))
-        def shards = fileTree(resultsRoot).matching { include '**/*-result.json' }.files.collect { it.parentFile }.unique().sort()
-        if (shards.empty) throw new GradleException("No Allure results under ${resultsRoot}")
-        args = ['generate', '--clean', '--output', layout.buildDirectory.dir('allure-report').get().asFile.absolutePath] + shards.collect { it.absolutePath }
+        args = ['generate', '--clean', '--output', layout.buildDirectory.dir('allure-report').get().asFile.absolutePath,
+            mergedDirectory.get().asFile.absolutePath]
     }
 }
 

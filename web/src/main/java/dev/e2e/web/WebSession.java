@@ -12,6 +12,7 @@ import java.util.*;
  */
 public final class WebSession implements CaseLifecycle {
     private final CaseScope scope;
+    private final Privacy privacy;
     private Playwright playwright;
     private com.microsoft.playwright.Browser browser;
     private BrowserContext context;
@@ -26,7 +27,7 @@ public final class WebSession implements CaseLifecycle {
     private final List<String> consoleMessages = new ArrayList<>();
     private final List<String> pageErrors = new ArrayList<>();
 
-    private WebSession(CaseScope scope) { this.scope = scope; }
+    private WebSession(CaseScope scope) { this.scope = scope; this.privacy = Privacy.from(scope.config()); }
 
     /** Explicit factory alternative to the automatically discovered {@link WebSessionProvider}. */
     public static WebSession open(CaseScope scope) {
@@ -55,8 +56,8 @@ public final class WebSession implements CaseLifecycle {
             register("web.browser", browser::close);
             scope.checkActive();
             if (settings.storageState != null) settings.context.setStorageState(Files.readString(settings.storageState));
-            boolean traceEnabled = scope.config().get(ConfigKeys.WEB_TRACE) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS);
-            boolean videoEnabled = scope.config().get(ConfigKeys.WEB_VIDEO) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS);
+            boolean traceEnabled = !privacy.sensitive() && scope.config().get(ConfigKeys.WEB_TRACE) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS);
+            boolean videoEnabled = !privacy.sensitive() && scope.config().get(ConfigKeys.WEB_VIDEO) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS);
             if (traceEnabled || videoEnabled) {
                 artifactDirectory = scope.config().get(ConfigKeys.RESULTS_DIRECTORY).resolve("web-artifacts").resolve(scope.executionId().toString());
                 Files.createDirectories(artifactDirectory);
@@ -117,6 +118,7 @@ public final class WebSession implements CaseLifecycle {
         scope.checkOwner();
         // Bounded in-memory diagnostics; publishing and sensitive-data filtering belong to evidence policy.
         if (target.size() == 256) target.remove(0);
+        message = privacy.redact(message);
         target.add(message.substring(0, Math.min(message.length(), 4096)));
     }
     private static double millis(TimeoutBudget budget, String operation) {
@@ -180,13 +182,13 @@ public final class WebSession implements CaseLifecycle {
         if (publish && page != null) {
             if (scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
                 attempt(failures, budget, "web page URL", () -> publish(evidence, "Web page URL", "text/plain", "txt",
-                    Files.writeString(artifact("page-url.txt"), page.url())));
+                    Files.writeString(artifact("page-url.txt"), privacy.redact(page.url()))));
                 attempt(failures, budget, "web console log", () -> publish(evidence, "Web console log", "text/plain", "txt",
-                    Files.writeString(artifact("console.txt"), String.join(System.lineSeparator(), consoleMessages))));
+                    Files.writeString(artifact("console.txt"), privacy.redact(String.join(System.lineSeparator(), consoleMessages)))));
                 attempt(failures, budget, "web page errors", () -> publish(evidence, "Web page errors", "text/plain", "txt",
-                    Files.writeString(artifact("page-errors.txt"), String.join(System.lineSeparator(), pageErrors))));
+                    Files.writeString(artifact("page-errors.txt"), privacy.redact(String.join(System.lineSeparator(), pageErrors)))));
             }
-            if (scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
+            if (!privacy.sensitive() && scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
                 attempt(failures, budget, "web screenshot", () -> {
                     Path path = artifact("screenshot.png");
                     page.screenshot(new Page.ScreenshotOptions().setPath(path).setTimeout(millis(budget, "web screenshot")));

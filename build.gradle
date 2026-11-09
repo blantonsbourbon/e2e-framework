@@ -66,3 +66,43 @@ tasks.named('wrapper') {
     distributionType = Wrapper.DistributionType.BIN
     distributionSha256Sum = 'bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531'
 }
+
+// Validate the actual published consumer boundary, independently of project dependencies.
+tasks.register('verifyPublications') {
+    group = 'verification'
+    description = 'Publish locally and validate Java 17 jars, POMs, metadata and dependency-free Core.'
+    dependsOn subprojects.collect { it.tasks.named('publish') }
+    doLast {
+        subprojects.each { module ->
+            def directory = layout.buildDirectory.dir("repository/dev/e2e/e2e-${module.name}/${version}").get().asFile
+            def repositoryMetadata = new groovy.xml.XmlSlurper().parse(new File(directory, 'maven-metadata.xml'))
+            def artifact = { extension, classifier ->
+                def snapshot = repositoryMetadata.versioning.snapshotVersions.snapshotVersion.find {
+                    it.extension.text() == extension && it.classifier.text() == classifier
+                }
+                if (!snapshot.size()) throw new GradleException("Missing ${module.name} ${extension}/${classifier} metadata")
+                def file = new File(directory, "e2e-${module.name}-${snapshot.value.text()}${classifier ? '-' + classifier : ''}.${extension}")
+                if (!file.isFile()) throw new GradleException("Missing published artifact ${file.name}")
+                file
+            }
+            artifact('jar', 'sources')
+            artifact('jar', 'javadoc')
+            def pom = new groovy.xml.XmlSlurper().parse(artifact('pom', ''))
+            if (pom.groupId.text() != 'dev.e2e' || pom.artifactId.text() != "e2e-${module.name}" || pom.version.text() != version.toString()) {
+                throw new GradleException("Invalid coordinates for ${module.name}")
+            }
+            if (module.name == 'core' && !pom.dependencies.dependency.isEmpty()) throw new GradleException('Core POM has production dependencies')
+            def metadata = new groovy.json.JsonSlurper().parse(artifact('module', ''))
+            if (module.name == 'core' && metadata.variants.any { it.dependencies }) throw new GradleException('Core metadata has production dependencies')
+            new java.util.jar.JarFile(artifact('jar', '')).withCloseable { jar ->
+                jar.entries().each { entry ->
+                    if (entry.name.endsWith('.class')) {
+                        def bytes = jar.getInputStream(entry).withCloseable { it.readNBytes(8) }
+                        int major = ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff)
+                        if (major != 61) throw new GradleException("${entry.name} is not Java 17 bytecode")
+                    }
+                }
+            }
+        }
+    }
+}

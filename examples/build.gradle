@@ -74,3 +74,20 @@ tasks.register('crossAcceptance', Test) {
     systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
     systemProperty 'e2e.allure.cli.home', System.getProperty('e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath)
 }
+
+// Expected child-process failures are asserted by the outer consumer contract.
+sourceSets { ciContract {} }
+configurations {
+    ciContractImplementation.extendsFrom testImplementation
+    ciContractRuntimeOnly.extendsFrom testRuntimeOnly
+}
+tasks.register('ciFailureContract', Test) {
+    description = 'Verify production launcher failure/empty-selection exits and post-failure Allure HTML.'
+    group = 'verification'
+    dependsOn ':allure:unpackAllure'
+    testClassesDirs = sourceSets.ciContract.output.classesDirs
+    classpath = sourceSets.ciContract.runtimeClasspath
+    systemProperty 'e2e.ci.classpath', sourceSets.ciContract.runtimeClasspath.asPath
+    systemProperty 'e2e.results.directory', System.getProperty('e2e.results.directory', rootProject.layout.buildDirectory.dir('allure-results').get().asFile.absolutePath)
+    systemProperty 'e2e.allure.cli.home', project(':allure').layout.buildDirectory.dir("allure-cli/allure-${libs.versions.allure.cli.get()}").get().asFile.absolutePath
+}

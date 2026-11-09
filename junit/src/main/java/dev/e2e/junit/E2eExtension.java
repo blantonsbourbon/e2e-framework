@@ -48,14 +48,22 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
     }
     @Override public void beforeEach(ExtensionContext junit) throws Exception {
         var state = new State();
+        state.privacy = Privacy.fromSources(overrides, environmentConfig);
         junit.getStore(NAMESPACE).put(this, state);
         var method = junit.getRequiredTestMethod();
         var annotation = method.getAnnotation(CaseId.class);
         state.caseId = annotation == null ? method.toGenericString() : annotation.value();
         state.parameterKey = junit.getUniqueId().contains("test-template-invocation:") ? junit.getDisplayName() : "";
         try {
-            var config = CaseConfig.resolve(overrides, environmentConfig);
-            state.context = new CaseContext(new CaseScope(state.caseId, state.parameterKey, 1, config), listeners, providers);
+            String attempt = junit.getConfigurationParameter(JUnitLauncher.ATTEMPT_PARAMETER).orElse("1");
+            try { state.attempt = Integer.parseInt(attempt); }
+            catch (NumberFormatException invalid) { throw new ConfigException("Attempt must be a positive integer"); }
+            if (state.attempt < 1) throw new ConfigException("Attempt must be a positive integer");
+            var effective = new LinkedHashMap<String,Object>(overrides);
+            junit.getConfigurationParameter("e2e.execution.parallelism").ifPresent(value -> effective.put("parallelism", value));
+            junit.getConfigurationParameter("e2e.execution.retries").ifPresent(value -> effective.put("retry.count", value));
+            var config = CaseConfig.resolve(effective, environmentConfig);
+            state.context = new CaseContext(new CaseScope(state.caseId, state.parameterKey, state.attempt, config), listeners, providers);
             state.startDeadline();
             for (var listener : listeners) listener.initialized(state.context);
             var target = config.get(ConfigKeys.RUN_TARGET);
@@ -66,7 +74,7 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
             }
         } catch (Exception | Error failure) {
             state.record(failure, FailurePhase.INITIALIZATION);
-            throw failure;
+            throwSafe(failure, state.privacy);
         }
     }
     @Override public boolean supportsParameter(ParameterContext parameter, ExtensionContext junit) {
@@ -78,15 +86,15 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
         return state.context;
     }
     @Override public void handleTestExecutionException(ExtensionContext junit, Throwable failure) throws Throwable {
-        state(junit).record(failure, FailurePhase.BODY); throw failure;
+        state(junit).record(failure, FailurePhase.BODY); throw RenderedFailure.safe(failure, state(junit).privacy);
     }
     @Override public void handleBeforeEachMethodExecutionException(ExtensionContext junit, Throwable failure) throws Throwable {
-        state(junit).record(failure, FailurePhase.INITIALIZATION); throw failure;
+        state(junit).record(failure, FailurePhase.INITIALIZATION); throw RenderedFailure.safe(failure, state(junit).privacy);
     }
     @Override public void handleAfterEachMethodExecutionException(ExtensionContext junit, Throwable failure) throws Throwable {
         var diagnostic = new ResourceCleanupException("User teardown failed", failure);
         state(junit).record(diagnostic, FailurePhase.CLEANUP);
-        throw diagnostic;
+        throw RenderedFailure.safe(diagnostic, state(junit).privacy);
     }
     @Override public void afterEach(ExtensionContext junit) throws Exception {
         var state = state(junit);
@@ -145,7 +153,7 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
                 }
             }
         }
-        var result = new CaseResult(state.caseId, state.parameterKey, 1,
+        var result = new CaseResult(state.caseId, state.parameterKey, state.attempt,
             context == null ? UUID.randomUUID() : context.scope().executionId(),
             context == null ? null : context.config(), status(state.failure), state.phase, state.failure);
         for (var listener : listeners) {
@@ -154,10 +162,14 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
         }
         if (interrupted) Thread.currentThread().interrupt();
         if (!hadFailure && state.failure != null) {
-            if (state.failure instanceof RuntimeException failure) throw failure;
-            if (state.failure instanceof Error failure) throw failure;
-            throw new ResourceCleanupException("Case cleanup failed", state.failure);
+            throwSafe(state.failure, state.privacy);
         }
+    }
+    private static void throwSafe(Throwable failure, Privacy privacy) throws Exception {
+        Throwable safe = RenderedFailure.safe(failure, privacy);
+        if (safe instanceof Exception exception) throw exception;
+        if (safe instanceof Error error) throw error;
+        throw new ResourceCleanupException("Case failed", safe);
     }
     private State state(ExtensionContext junit) { return junit.getStore(NAMESPACE).get(this, State.class); }
     private static CaseStatus status(Throwable failure) {
@@ -169,6 +181,8 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
     private static final class State {
         String caseId;
         String parameterKey;
+        int attempt = 1;
+        Privacy privacy;
         CaseContext context;
         Throwable failure;
         FailurePhase phase;
@@ -190,6 +204,7 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
             if (deadline != null) deadline.cancel(false);
         }
         void record(Throwable thrown, FailurePhase at) {
+            thrown = RenderedFailure.original(thrown);
             if (failure == null) { failure = thrown; phase = at; }
             else if (failure != thrown) failure.addSuppressed(thrown);
         }

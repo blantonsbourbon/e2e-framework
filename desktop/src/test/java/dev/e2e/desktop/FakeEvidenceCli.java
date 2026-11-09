@@ -7,8 +7,12 @@ import java.util.*;
 public final class FakeEvidenceCli {
     public static void main(String[] args) throws Exception {
         String scenario = args[0], command = args[1];
-        System.err.print("fixture diagnostic for " + command);
+        System.err.print("fixture diagnostic for " + command + (scenario.equals("sensitive") ? System.getenv("TICKET14_DESKTOP_PASSWORD") : ""));
         if (command.equals("screenshot")) {
+            if (scenario.equals("sensitive")) {
+                Files.writeString(Path.of(System.getenv("AGENT_DESKTOP_HOME")).resolve("screenshot-ran"), "unsafe capture attempted");
+                throw new IllegalStateException("Sensitive screenshot must not be invoked");
+            }
             if (scenario.equals("screenshot-fails")) throw new IllegalStateException("screenshot unavailable");
             Path target = Path.of(args[2]);
             Files.writeString(target, "screenshot process-contract bytes");

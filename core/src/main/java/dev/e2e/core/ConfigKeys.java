@@ -64,6 +64,8 @@ public final class ConfigKeys {
     public static final ConfigKey<Boolean> EVIDENCE_SCREENSHOTS = key("evidence.screenshots", true, ConfigKeys::bool);
     public static final ConfigKey<Boolean> EVIDENCE_SNAPSHOTS = key("evidence.snapshots", true, ConfigKeys::bool);
     public static final ConfigKey<Boolean> EVIDENCE_LOGS = key("evidence.logs", true, ConfigKeys::bool);
+    public static final ConfigKey<List<String>> SENSITIVE_ENVIRONMENT = key("sensitive.environment", List.of(), ConfigKeys::strings);
+    public static final ConfigKey<Boolean> EVIDENCE_SENSITIVE = key("evidence.sensitive", false, ConfigKeys::bool);
     public static final ConfigKey<List<String>> SENSITIVE_PARAMETERS = key("sensitive.parameters", List.of(), ConfigKeys::strings);
 
     private static <T> ConfigKey<T> key(String name, T fallback, Function<Object,T> parser) {
@@ -125,6 +127,6 @@ public final class ConfigKeys {
             DESKTOP_BINARY, DESKTOP_WORKING_DIRECTORY, DESKTOP_STATE_DIRECTORY, DESKTOP_ARGUMENTS, DESKTOP_WINDOW_TITLE,
             DESKTOP_WINDOW_OPTIONS, DESKTOP_FOREGROUND_INPUT, DESKTOP_SESSION, DESKTOP_LOCK_TIMEOUT, DESKTOP_OPTIONS,
             ASSERTION_TIMEOUT, CASE_TIMEOUT, CLEANUP_TIMEOUT, DRIVER_TIMEOUT, PARALLELISM, RESULTS_DIRECTORY,
-            EVIDENCE_POLICY, EVIDENCE_SCREENSHOTS, EVIDENCE_SNAPSHOTS, EVIDENCE_LOGS, SENSITIVE_PARAMETERS);
+            EVIDENCE_POLICY, EVIDENCE_SCREENSHOTS, EVIDENCE_SNAPSHOTS, EVIDENCE_LOGS, SENSITIVE_PARAMETERS, SENSITIVE_ENVIRONMENT, EVIDENCE_SENSITIVE);
     }
 }
