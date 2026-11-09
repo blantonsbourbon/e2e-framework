@@ -38,6 +38,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6.4.1
+      - name: Provision pinned Gradle with bounded download retries
+        run: |
+          for attempt in 1 2 3 4; do
+            if ./gradlew --version; then exit 0; fi
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            sleep 5
+          done
       - name: Install matching browser and OS dependencies
         run: ./gradlew --no-daemon :web:installBrowsers -PplaywrightBrowsers=${{ matrix.browser }} -PplaywrightWithDeps=true
       - name: Build, publish and run Chromium acceptance
@@ -107,6 +114,14 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6.4.1
+      - name: Provision pinned Gradle with bounded download retries
+        run: |
+          for ($attempt = 1; $attempt -le 4; $attempt++) {
+            & .\gradlew.bat --version
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            if ($attempt -eq 4) { throw "Pinned Gradle download failed after four attempts" }
+            Start-Sleep -Seconds 5
+          }
       - name: Install matching Chromium
         run: .\gradlew.bat --no-daemon :web:installBrowsers -PplaywrightBrowsers=chromium
       - name: Build and run real Web acceptance
@@ -235,6 +250,13 @@ jobs:
         with:
           pattern: '*-allure-results-${{ github.run_attempt }}'
           path: build/node-results
+      - name: Provision pinned Gradle with bounded download retries
+        run: |
+          for attempt in 1 2 3 4; do
+            if ./gradlew --version; then exit 0; fi
+            if [ "$attempt" -eq 4 ]; then exit 1; fi
+            sleep 5
+          done
       - name: Require results from each selected node
         env:
           RUN_ATTEMPT: ${{ github.run_attempt }}

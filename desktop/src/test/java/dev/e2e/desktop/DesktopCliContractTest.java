@@ -132,7 +132,9 @@ class DesktopCliContractTest {
         DesktopCommandResult result = literalArgumentsCli().execute("snapshot", arguments);
         var decoder = java.util.Base64.getDecoder();
         assertEquals(String.join("\0", arguments), new String(decoder.decode(result.data().path("arguments").asText()), java.nio.charset.StandardCharsets.UTF_8));
-        assertEquals(temporary.toString(), new String(decoder.decode(result.data().path("cwd").asText()), java.nio.charset.StandardCharsets.UTF_8));
+        Path actualDirectory = Path.of(new String(decoder.decode(result.data().path("cwd").asText()), java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(java.nio.file.Files.isSameFile(temporary, actualDirectory),
+                "The native receiver must run in the configured directory, including Windows short-path aliases");
         assertEquals(temporary.resolve("state").toString(), new String(decoder.decode(result.data().path("state").asText()), java.nio.charset.StandardCharsets.UTF_8));
     }
 
