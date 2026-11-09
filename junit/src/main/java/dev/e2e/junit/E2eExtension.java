@@ -262,6 +262,20 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
         }
     }
 
+    /**
+     * Returns the {@link CaseContext} of the in-flight case attempt for the
+     * given extension context, or empty when init has not produced one yet
+     * (e.g. before {@link #beforeEach} ran or after init failure). Driver
+     * modules use this from their own JUnit integration (e.g. an
+     * {@code InvocationInterceptor}) to install session factories without
+     * relying on extension callback ordering.
+     */
+    public static Optional<CaseContext> currentContext(ExtensionContext context) {
+        Execution execution = execution(context);
+        return execution == null ? Optional.empty()
+                : Optional.ofNullable(execution.context);
+    }
+
     // ---- case identity ----
 
     private static E2eCase resolveAnnotation(ExtensionContext context) {
