@@ -135,6 +135,20 @@ public final class DesktopSession implements AutoCloseable {
         return ledger;
     }
 
+    /**
+     * The client diagnostics journal (action summary, stderr tail, last UIA
+     * snapshots) — the data {@code DesktopFailureEvidence} publishes when a
+     * case fails. Safe to read on a closed session.
+     */
+    public DesktopDiagnostics diagnostics() {
+        return client.diagnostics();
+    }
+
+    /** Whether {@link #close()} has already run. */
+    public boolean isClosed() {
+        return closed;
+    }
+
     public AgentDesktopConfig config() {
         return config;
     }

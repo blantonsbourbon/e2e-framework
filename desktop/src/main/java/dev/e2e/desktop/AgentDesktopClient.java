@@ -6,6 +6,7 @@ import dev.e2e.core.config.E2eConfig;
 import dev.e2e.core.error.ConfigError;
 import dev.e2e.core.error.DriverOperationError;
 import dev.e2e.core.error.DriverProtocolError;
+import dev.e2e.core.error.E2eError;
 import dev.e2e.core.error.EnvironmentError;
 import dev.e2e.desktop.json.Json;
 import dev.e2e.desktop.process.CliProcessRunner;
@@ -57,6 +58,7 @@ public final class AgentDesktopClient implements AutoCloseable {
 
     private final AgentDesktopConfig config;
     private final CliProcessRunner runner;
+    private final DesktopDiagnostics diagnostics = new DesktopDiagnostics();
     private volatile boolean closed;
 
     public AgentDesktopClient(AgentDesktopConfig config) {
@@ -95,6 +97,21 @@ public final class AgentDesktopClient implements AutoCloseable {
      */
     public CommandResult execute(List<String> arguments, TimeoutBudget parentBudget) {
         ensureOpen();
+        try {
+            return executeInternal(arguments, parentBudget);
+        } catch (RuntimeException | Error e) {
+            // Every attempted call lands in the diagnostics journal — success
+            // is recorded inside executeInternal; failures (protocol,
+            // operation, environment, budget, foreground gate) are recorded
+            // here so the failure-evidence hook sees the full action summary.
+            diagnostics.recordAction(commandNameOf(arguments), arguments,
+                    false, errorCodeOf(e));
+            throw e;
+        }
+    }
+
+    private CommandResult executeInternal(List<String> arguments,
+                                          TimeoutBudget parentBudget) {
         if (arguments == null || arguments.isEmpty()) {
             throw new IllegalArgumentException("arguments must contain a command");
         }
@@ -142,7 +159,44 @@ public final class AgentDesktopClient implements AutoCloseable {
                     e, null, baseContext(arguments.get(0)));
         }
 
-        return interpret(arguments.get(0), process, remaining, budgetBound);
+        // Driver stderr is retained (tail-bounded) for failure evidence.
+        diagnostics.recordStderr(process.stderr());
+
+        CommandResult result = interpret(arguments.get(0), process, remaining,
+                budgetBound);
+        diagnostics.recordAction(arguments.get(0), arguments, true, null);
+        if ("snapshot".equals(arguments.get(0))) {
+            // Keep the latest UIA observation per window for failure
+            // evidence — the "last snapshot" the spec requires.
+            diagnostics.recordSnapshot(snapshotKey(arguments), result.data());
+        }
+        return result;
+    }
+
+    /** {@code app/windowId} key for a snapshot call's retained observation. */
+    private static String snapshotKey(List<String> arguments) {
+        String app = null;
+        String windowId = null;
+        for (int i = 1; i + 1 < arguments.size(); i++) {
+            if ("--app".equals(arguments.get(i))) {
+                app = arguments.get(i + 1);
+            } else if ("--window-id".equals(arguments.get(i))) {
+                windowId = arguments.get(i + 1);
+            }
+        }
+        return (app == null ? "?" : app) + "/" + (windowId == null ? "?" : windowId);
+    }
+
+    private static String commandNameOf(List<String> arguments) {
+        return arguments == null || arguments.isEmpty() || arguments.get(0) == null
+                ? "?" : arguments.get(0);
+    }
+
+    private static String errorCodeOf(Throwable e) {
+        if (e instanceof E2eError e2e && e2e.platformErrorCode() != null) {
+            return e2e.platformErrorCode();
+        }
+        return e.getClass().getSimpleName();
     }
 
     /**
@@ -174,6 +228,15 @@ public final class AgentDesktopClient implements AutoCloseable {
         return new AgentDesktopVersion(
                 result.envelope().version(), binaryVersion,
                 Json.str(data, "os"), Json.str(data, "target"));
+    }
+
+    /**
+     * The session diagnostics journal (action summary, stderr tail, last
+     * snapshots). Read by {@link DesktopFailureEvidence}; cheap to call on a
+     * closed client.
+     */
+    public DesktopDiagnostics diagnostics() {
+        return diagnostics;
     }
 
     /** The immutable configuration this client was built with. */

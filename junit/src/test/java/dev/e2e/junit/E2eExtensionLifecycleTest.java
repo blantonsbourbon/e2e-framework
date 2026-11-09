@@ -3,6 +3,7 @@ package dev.e2e.junit;
 import dev.e2e.core.error.ErrorKind;
 import dev.e2e.junit.fixtures.AbortingCases;
 import dev.e2e.junit.fixtures.DesktopCases;
+import dev.e2e.junit.fixtures.EvidenceHookCases;
 import dev.e2e.junit.fixtures.FailingCases;
 import dev.e2e.junit.fixtures.LifecycleCases;
 import dev.e2e.junit.fixtures.ParameterizedCases;
@@ -137,6 +138,44 @@ class E2eExtensionLifecycleTest {
         CaseResult result = FixtureRunner.only(run.results());
         assertEquals(ErrorKind.CONFIG, result.errorKind());
         assertEquals(CaseResult.FailurePhase.INIT, result.phase());
+    }
+
+    // ---- evidence-capture failure never masks the primary failure ----
+
+    @Test
+    void evidenceHookFailureIsRecordedAsDiagnosticOnly() {
+        FixtureRunner.Run run = FixtureRunner.runMethod(EvidenceHookCases.class,
+                "throwingEvidenceHookDoesNotMaskPrimary");
+        assertEquals(1, run.summary().getTestsFailedCount());
+        CaseResult result = FixtureRunner.only(run.results());
+        assertEquals(CaseResult.Outcome.FAILED, result.outcome());
+        assertEquals(ErrorKind.ASSERTION, result.errorKind(),
+                "primary failure must keep its classification");
+        assertEquals(CaseResult.FailurePhase.BODY, result.phase());
+        assertTrue(result.failure() instanceof AssertionError);
+        assertEquals(1, result.diagnostics().size(),
+                "hook failure must surface as a diagnostic: " + result.diagnostics());
+        assertTrue(result.diagnostics().get(0) instanceof IllegalStateException
+                        && result.diagnostics().get(0).getMessage()
+                        .contains("screenshot exploded"),
+                "unexpected diagnostic: " + result.diagnostics());
+        // Cleanup still ran on the failure path.
+        assertTrue(Recorder.CLOSED_RESOURCES.contains("res-ev"));
+    }
+
+    @Test
+    void allEvidenceHooksRunDespiteIntermediateFailure() {
+        Recorder.reset();
+        FixtureRunner.Run run = FixtureRunner.runMethod(EvidenceHookCases.class,
+                "multipleHooksAllRunAndFailuresAggregate");
+        CaseResult result = FixtureRunner.only(run.results());
+        assertEquals(ErrorKind.ASSERTION, result.errorKind());
+        assertTrue(Recorder.EVENTS.contains("evidence:ok"),
+                "a later hook must still run after an earlier one threw: "
+                        + Recorder.EVENTS);
+        assertEquals(1, result.diagnostics().size());
+        assertTrue(result.diagnostics().get(0).getMessage()
+                .contains("hook two exploded"));
     }
 
     // ---- cleanup on every path ----

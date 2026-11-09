@@ -1,5 +1,6 @@
 package dev.e2e.web;
 
+import dev.e2e.core.config.AttachmentPolicy;
 import dev.e2e.core.step.Evidence;
 import dev.e2e.junit.CaseContext;
 import dev.e2e.junit.FailureEvidenceHook;
@@ -41,6 +42,10 @@ public final class WebFailureEvidence implements FailureEvidenceHook {
 
     @Override
     public void onFailure(CaseContext context, Throwable failure) throws Exception {
+        // attachments.policy=disabled suppresses all diagnostic capture.
+        if (context.config().attachmentPolicy() == AttachmentPolicy.DISABLED) {
+            return;
+        }
         AutoCloseable candidate = context.webSessionIfPresent();
         if (!(candidate instanceof WebSession session) || session.isClosed()) {
             return;
