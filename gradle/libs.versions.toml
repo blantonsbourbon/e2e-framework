@@ -1,6 +1,9 @@
 [versions]
 junit = "5.11.4"
 junit-platform = "1.11.4"
+# Pinned Allure artifacts (released 2026-04 / 2025-09, well over 7 days old).
+allure = "2.34.0"
+allure-commandline = "2.34.1"
 
 [libraries]
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -8,3 +11,4 @@ junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "jun
 junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.ref = "junit" }
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher", version.ref = "junit-platform" }
+allure-junit5 = { module = "io.qameta.allure:allure-junit5", version.ref = "allure" }
