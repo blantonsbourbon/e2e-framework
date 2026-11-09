@@ -39,6 +39,14 @@ public final class FakeDesktopModelCli {
                 data = "{\"property\":\"" + flags.get(2) + "\",\"ref\":\"" + flags.get(0) + "\",\"applicable\":"
                     + !scenario.equals("state-unknown") + ",\"result\":false}";
             }
+            case "type" -> {
+                require(flags.contains("--headed"));
+                require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
+                if (scenario.equals("headed-unsupported")) { error(command, "NOT_SUPPORTED", "not_delivered", false); return; }
+                require(flags.get(flags.size() - 2).equals("--"));
+                Files.writeString(stored, value + flags.get(flags.size() - 1));
+                data = "{\"action\":\"type\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"}}";
+            }
             case "click" -> {
                 require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e2"));
                 Files.writeString(stored, "submitted");

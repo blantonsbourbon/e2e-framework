@@ -118,6 +118,12 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
                     budget.requireRemaining("after-cleanup evidence");
                 } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
             }
+            for (int index = lifecycles.size() - 1; index >= 0; index--) {
+                try { lifecycles.get(index).release(scope); }
+                catch (Exception | Error diagnostic) {
+                    state.record(new ResourceCleanupException("Lifecycle release failed", diagnostic), FailurePhase.CLEANUP);
+                }
+            }
         }
         var result = new CaseResult(state.caseId, state.parameterKey, 1,
             context == null ? UUID.randomUUID() : context.scope().executionId(),

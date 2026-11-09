@@ -97,6 +97,21 @@ public final class DesktopLocator {
                     || Set.of("delivered_unverified", "delivered_verified").contains(delivery) && retry.equals("unsafe")))
             throw new DriverProtocolException("Invalid native action report for " + action);
     }
+    /** Sends foreground keyboard input once. Prefer semantic setValue unless typing is required. */
+    public void type(String text) {
+        Objects.requireNonNull(text);
+        var scope = window.session().scope();
+        TimeoutBudget budget = scope.actionBudget();
+        if (!scope.config().get(ConfigKeys.DESKTOP_FOREGROUND_INPUT))
+            throw new DriverOperationException("Foreground typing requires desktop.foreground.input=true; use setValue for semantic text replacement",
+                    null, "DESKTOP_FOREGROUND_DISABLED", Map.of());
+        String ref = DesktopSession.requiredText(resolve(budget), "ref_id");
+        if (!ref.matches("@[A-Za-z0-9_-]+:e[0-9]+")) throw new DriverProtocolException("Invalid qualified ref");
+        JsonNode report = window.session().execute("type", List.of(ref, "--headed", "--timeout-ms",
+                Long.toString(Math.max(1, budget.requireRemaining("type").toMillis())), "--", text), budget);
+        verifyReport("type", report);
+        window.snapshot(budget);
+    }
     /** Replaces a value once, then reads a fresh snapshot to verify the element value. */
     public void setValue(String value) {
         Objects.requireNonNull(value);

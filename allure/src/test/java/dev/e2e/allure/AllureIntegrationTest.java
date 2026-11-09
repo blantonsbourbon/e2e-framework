@@ -234,7 +234,7 @@ class AllureIntegrationTest {
     List<JsonNode> run(Class<?> fixture, String shard, long passed, long failed, long skipped) throws Exception {
         var previous = new HashMap<String,String>();
         Map.of("e2e.results.directory", output.resolve("results").toString(), "e2e.sensitive.parameters", "password",
-            "e2e.allure.shard", shard, "e2e.allure.node", "linux-node").forEach((key, value) -> {
+            "e2e.allure.shard", shard, "e2e.allure.node", "linux-node", "e2e.allure.source", "junit").forEach((key, value) -> {
                 previous.put(key, System.getProperty(key)); System.setProperty(key, value);
             });
         try {

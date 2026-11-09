@@ -29,7 +29,7 @@ jobs:
         env:
           E2E_ALLURE_NODE: ${{ runner.name }}
         run: >-
-          ./gradlew --no-daemon build :web:browserAcceptance
+          ./gradlew --no-daemon --continue build :web:browserAcceptance
           -De2e.results.directory="$PWD/build/allure-results"
           -De2e.allure.shard=linux-${{ github.run_id }}-${{ github.run_attempt }}
           "-De2e.allure.node=$E2E_ALLURE_NODE"

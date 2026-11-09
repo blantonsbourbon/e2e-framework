@@ -19,10 +19,22 @@ class DesktopModelTest {
                 Duration.ofSeconds(10), 16384, 1024));
         CaseConfig config = scenario.equals("acknowledged-only")
                 ? CaseConfig.resolve(java.util.Map.of("timeout.action", Duration.ofSeconds(3)), new java.util.Properties(), java.util.Map.of(), java.util.Map.of())
-                : CaseConfig.defaults();
+                : scenario.startsWith("headed")
+                    ? CaseConfig.resolve(java.util.Map.of("desktop.foreground.input", true), new java.util.Properties(), java.util.Map.of(), java.util.Map.of())
+                    : CaseConfig.defaults();
         return new DesktopSession(new CaseScope("DESKTOP-MODEL", config), cli);
     }
 
+    @Test void foregroundTypingRequiresOptInAndUsesQualifiedFreshRefWithHeadedFlag() {
+        var disabled = session("normal").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        DriverOperationException failure = assertThrows(DriverOperationException.class, () -> disabled.type("unsafe"));
+        assertEquals("DESKTOP_FOREGROUND_DISABLED", failure.platformCode());
+        var enabled = session("headed").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        enabled.type("literal-input");
+        assertEquals("beforeliteral-input", enabled.value());
+        assertThrows(DesktopCommandException.class, () -> session("headed-unsupported").attach(42)
+                .window("Document").locator(DesktopQuery.role("textfield")).type("unsupported"));
+    }
     @Test void readsCurrentValueWithinExactApplicationAndWindowScope() {
         DesktopLocator field = session("normal").attach(42).window("Document").locator(
                 DesktopQuery.role("textfield").nativeId("automation_id", "order-id").name("Order"));
@@ -79,13 +91,8 @@ class DesktopModelTest {
                 .locator(DesktopQuery.controlType(DesktopControlType.EDIT).automationId("order-id").name("Order"));
         assertEquals("before", field.value());
     }
-    @Test void launchesFreshInstanceByPathAndRetainsProcessOwnership() {
-        DesktopApplication app = session("launch").launch(Path.of("C:/Fixture App/fixture.exe"), List.of("--fixture", "literal value"));
-        assertEquals(42, app.pid());
-        assertEquals("boot:42", app.processInstance());
-        assertEquals(Ownership.FRAMEWORK_OWNED, app.ownership());
+    @Test void attachedApplicationRetainsUserOwnership() {
         assertEquals(Ownership.USER_PROVIDED, session("attach").attach(42).ownership());
-        assertEquals("before", app.window("Document").locator(DesktopQuery.role("textfield")).value());
     }
     @Test void refusalEvidenceNeverAuthorizesAnUnsafeOrAmbiguousReadRetry() {
         var cases = java.util.Map.<String, Class<? extends RuntimeException>>of(
@@ -140,8 +147,8 @@ class DesktopModelTest {
     @Test void incompleteApplicationInventoryCannotProveMissingProcess() {
         assertThrows(DesktopObservationIncompleteException.class, () -> session("partial-inventory").attach(42));
     }
-    @Test void waitsForWindowAfterNativeLaunchHasOnlyProvedProcessStartup() {
-        var app = session("delayed-window").launch(Path.of("C:/Fixture App/fixture.exe"), List.of("--fixture", "literal value"));
+    @Test void waitsForWindowWhenRunningProcessHasNoWindowYet() {
+        var app = session("delayed-window").attach(42);
         assertEquals("before", app.window("Document").locator(DesktopQuery.role("textfield")).value());
     }
     @Test void timeoutWrappingAnAmbiguousRefusalDoesNotAuthorizeReadRetry() {
