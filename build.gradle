@@ -6,7 +6,7 @@ subprojects {
     apply plugin: 'java-library'
 
     group = 'dev.e2e'
-    version = '0.1.0-SNAPSHOT'
+    // version comes from gradle.properties (see root file).
 
     repositories {
         mavenCentral()
@@ -32,6 +32,21 @@ subprojects {
 
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
+    }
+
+    // Maven consumption (P1): every library module publishes a standard
+    // Maven publication so consumers can declare plain Maven/Gradle-module
+    // dependencies. examples is a demo/test harness, not a published
+    // artifact.
+    if (name != 'examples') {
+        apply plugin: 'maven-publish'
+        publishing {
+            publications {
+                mavenJava(MavenPublication) {
+                    from components.java
+                }
+            }
+        }
     }
 }
 
