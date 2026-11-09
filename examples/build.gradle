@@ -1,0 +1,7 @@
+// Consumer examples are JUnit test sources, not a standalone application.
+dependencies {
+    testImplementation project(':junit')
+    testImplementation project(':web')
+    testImplementation project(':desktop')
+    testImplementation project(':allure')
+}
