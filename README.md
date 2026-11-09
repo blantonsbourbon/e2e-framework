@@ -151,6 +151,8 @@ Its CLI is `java -cp "$REPORT_CLASSPATH" dev.e2e.allure.ResultShardMerger OUTPUT
 
 Native acceptance is opt-in through manual dispatch input `native_windows=true`. Configure a self-hosted runner with labels `Windows`, `X64`, `e2e-interactive`, one execution slot and an unlocked interactive user session; set repository variable `E2E_DESKTOP_BINARY` to its pinned native executable. It downloads the compiled fixture, runs selected Desktop/cross-end tasks, and archives diagnostics even after failures. Pull requests do not queue for unavailable interactive hardware.
 
+When individual CI jobs are rerun, aggregation selects the latest available artifact for each required node from that workflow run. Previously passed nodes retain their archived results; every framework retry attempt inside each selected shard remains present.
+
 | Validation | Evidence / current limit |
 | --- | --- |
 | Linux Java 17 build, real Chromium, Allure HTML/archive | Passed in [CI run 42564506335](https://github.com/blantonsbourbon/e2e-framework/actions/runs/42564506335) before the final hardening changes |
