@@ -14,8 +14,8 @@ var app = context.session(DesktopSession.class).launch(
     context.config().get(ConfigKeys.DESKTOP_APPLICATION), List.of());
 var window = app.window("E2E Fixture");
 window.locator(DesktopQuery.byAutomationId("NameField")).setValue("Ada");
+window.locator(DesktopQuery.byAutomationId("NameField")).expectValue("Ada");
 window.locator(DesktopQuery.byAutomationId("SaveButton")).click();
-window.locator(DesktopQuery.byAutomationId("ResultLabel")).expectValue("saved:Ada");
 ```
 
 Imports are `dev.e2e.desktop.*`, `dev.e2e.core.ConfigKeys`, and `java.util.List`; `context` is the injected `dev.e2e.junit.CaseContext`. Register `E2eExtension` as shown in the [root guide](../README.md).

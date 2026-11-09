@@ -9,7 +9,7 @@ playwright-report/
 *.hprof
 
 # Native application-under-test outputs
-fixtures/windows/**/bin/
-fixtures/windows/**/obj/
+fixtures/**/bin/
+fixtures/**/obj/
 artifacts/
 verification/consumer/target/

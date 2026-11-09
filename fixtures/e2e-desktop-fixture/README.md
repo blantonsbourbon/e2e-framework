@@ -34,7 +34,7 @@ prevent cross-window operation), `SecondMarker`, `CloseSecondButton`.
 > **AutomationId note.** WinForms surfaces `Control.Name` as the UIA
 > AutomationId through the MSAA→UIA proxy. This is stable across Windows
 > versions for explicitly named controls. Role+name locators are the
-> documented fallback and are what the Linux fake exercises as primary;
+> available fallback conditions;
 > verify AutomationId resolution on the real node before locking the
 > capability support table (spec: 能力支持表只记录实际通过的控件类型).
 
