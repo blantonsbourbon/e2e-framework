@@ -68,3 +68,18 @@ behavior, **not** real Windows UIA: acceptance A5–A7 still requires a real
 Windows 11 x64 interactive node (built fixture exe + real agent-desktop
 binary), and the capability support table must only record control/app
 types actually verified there.
+
+## Cross-end (Web → Desktop) cases
+
+`@E2eCase(requires = {WEB, DESKTOP})` runs both halves inside ONE logical
+case: the Web step generates business data on a loopback fixture and the
+Desktop step consumes/displays it through `DesktopSession`, all under
+ordered Allure steps (acceptance A8, ticket #12 — see
+`desktop/src/test/java/dev/e2e/desktop/fixtures/CrossEndCases.java` and
+`CrossEndVerificationTest`). The `DESKTOP` requirement still triggers
+`DesktopSupport` preflight and holds the cross-process desktop session
+mutex for the whole mixed case; the Web session is created lazily inside
+the same case scope and stays isolated per attempt. On Linux the Web half
+runs real Chromium while the Desktop half runs against the fake; on a
+Windows node the same code drives the real fixture app — real-desktop
+cross-end verification is deferred to that node (same caveat as A5–A7).
