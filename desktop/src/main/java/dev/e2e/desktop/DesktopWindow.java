@@ -91,7 +91,8 @@ public final class DesktopWindow {
             try {
                 result = app.client().execute(snapshotArgs(), budget);
             } catch (DriverOperationError e) {
-                if (DesktopErrors.safelyRetryable(e)) {
+                if (DesktopErrors.safelyRetryable(e)
+                        || DesktopErrors.budgetBoundTimeout(e)) {
                     await(budget, scope);
                     continue;
                 }

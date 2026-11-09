@@ -8,4 +8,18 @@ dependencies {
 
     // Tests exercise the probe seam and session factory end-to-end.
     testImplementation project(':junit')
+
+    // Ticket #11: consumer-facing @E2eCase fixtures run through the real
+    // JUnit Platform + Allure integration inside DesktopChainVerificationTest.
+    testImplementation project(':allure')
+    testImplementation libs.junit.platform.launcher
+}
+
+tasks.named('test') {
+    // Fixture classes contain the desktop E2E cases; they are executed
+    // through the JUnit Platform by DesktopChainVerificationTest, never
+    // directly by Gradle.
+    filter {
+        excludeTestsMatching 'dev.e2e.desktop.fixtures.*'
+    }
 }
