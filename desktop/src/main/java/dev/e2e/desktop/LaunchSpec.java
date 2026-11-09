@@ -1,5 +1,8 @@
 package dev.e2e.desktop;
 
+import dev.e2e.core.config.E2eConfig;
+import dev.e2e.core.error.ConfigError;
+
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -49,6 +52,36 @@ public final class LaunchSpec {
             throw new IllegalArgumentException("app must not be blank");
         }
         return new LaunchSpec(app);
+    }
+
+    /**
+     * Builds a launch spec from the frozen {@link E2eConfig}: {@code app.path}
+     * is the app to launch, {@code app.args} are appended verbatim, and
+     * {@code app.attach-existing=false} maps to {@code --no-attach} (a fresh
+     * instance — the default); {@code true} leaves the CLI's default
+     * attach-to-running-instance behaviour. The launch timeout is
+     * {@code timeouts.action}.
+     *
+     * @throws ConfigError when {@code app.path} is not configured
+     */
+    public static LaunchSpec fromE2eConfig(E2eConfig config) {
+        if (config == null) {
+            throw new ConfigError("E2eConfig must not be null",
+                    null, Map.of("key", "e2e.config"));
+        }
+        String app = config.appPath();
+        if (app == null || app.isBlank()) {
+            throw new ConfigError(
+                    "app.path is not configured; set app.path (or "
+                            + "E2E_APP_PATH) to the application path/name "
+                            + "desktop cases should launch",
+                    null, Map.of("key", "app.path"));
+        }
+        LaunchSpec spec = LaunchSpec.of(app).withTimeout(config.actionTimeout());
+        for (String arg : config.appArgs()) {
+            spec = spec.withArg(arg);
+        }
+        return config.attachToExisting() ? spec : spec.withNoAttach();
     }
 
     public String app() {

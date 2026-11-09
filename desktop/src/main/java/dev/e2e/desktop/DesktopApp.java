@@ -43,6 +43,7 @@ public final class DesktopApp implements AutoCloseable {
     private final String launchWindowId;
     private boolean owned;
     private boolean closed;
+    private DesktopBudgets budgets;
 
     private DesktopApp(AgentDesktopClient client, String name, Long pid,
                        String processInstance, String launchWindowId, boolean owned) {
@@ -293,22 +294,13 @@ public final class DesktopApp implements AutoCloseable {
      */
     @Override
     public void close() {
-        close(false);
-    }
-
-    /** {@link #close()} with optional forced termination of owned apps. */
-    public void close(boolean force) {
         if (closed) {
             return;
         }
         closed = true;
         if (owned) {
             try {
-                List<String> args = new ArrayList<>(List.of("close-app", name));
-                if (force) {
-                    args.add("--force");
-                }
-                client.execute(args);
+                client.execute(List.of("close-app", name));
             } catch (DriverOperationError e) {
                 throw DesktopErrors.map(e, "close-app " + name);
             } finally {
@@ -317,10 +309,28 @@ public final class DesktopApp implements AutoCloseable {
         }
     }
 
-    /** Budget derived from the configured per-call timeout. */
-    Duration defaultBudget() {
+    /**
+     * The per-call CLI timeout from the driver config (the cap nested under
+     * every parent budget inside {@link AgentDesktopClient#execute}).
+     */
+    Duration callTimeout() {
         Duration callTimeout = client.config().callTimeout();
         return callTimeout == null ? Duration.ofSeconds(30) : callTimeout;
+    }
+
+    /**
+     * Budget suppliers for this app's windows. Sessions opened from a case
+     * scope install case-nested budgets via {@link #budgets(DesktopBudgets)};
+     * standalone apps default to per-call-timeout budgets.
+     */
+    DesktopBudgets budgets() {
+        DesktopBudgets b = budgets;
+        return b != null ? b : DesktopBudgets.standalone(client.config());
+    }
+
+    /** Installs case-nested budget suppliers (package-private session seam). */
+    void budgets(DesktopBudgets b) {
+        this.budgets = b;
     }
 
     private void ensureOpen() {

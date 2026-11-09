@@ -46,10 +46,8 @@ public final class Expectation {
     }
 
     private TimeoutBudget defaultBudget() {
-        Duration d = locator != null
-                ? locator.window().app().defaultBudget()
-                : element.window().app().defaultBudget();
-        return TimeoutBudget.bounded(d);
+        DesktopWindow w = locator != null ? locator.window() : element.window();
+        return w.assertionBudget();
     }
 
     // ---------- existence ----------
@@ -222,7 +220,7 @@ public final class Expectation {
             // Each poll resolves against a fresh snapshot; the CLI call itself
             // is bounded by min(assertion budget remaining, call timeout).
             UiElement el = locator.resolveOnce(
-                    budget.child(locator.window().app().defaultBudget()));
+                    budget.child(locator.window().app().callTimeout()));
             if (el == null) {
                 return View.absent();
             }

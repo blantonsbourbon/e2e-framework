@@ -1,15 +1,9 @@
 package dev.e2e.desktop;
 
-import dev.e2e.core.scope.CaseScope;
 import dev.e2e.junit.CaseContext;
-import dev.e2e.junit.E2eExtension;
 import dev.e2e.junit.FailureEvidenceHooks;
 import dev.e2e.junit.SessionFactory;
-import org.junit.jupiter.api.extension.ExtensionContext;
-import org.junit.jupiter.api.extension.InvocationInterceptor;
-import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
-
-import java.lang.reflect.Method;
+import dev.e2e.junit.SessionInstallingExtension;
 
 /**
  * JUnit integration that auto-installs the {@link DesktopSession} factory
@@ -27,20 +21,26 @@ import java.lang.reflect.Method;
  *
  * <p>The factory creates one {@link DesktopSession} per case attempt from
  * the frozen {@code E2eConfig} snapshot: preflight, the cross-process
- * desktop session mutex and the CLI client are all handled inside
- * {@link DesktopSession#open(dev.e2e.core.config.E2eConfig)}. The session is
- * registered framework-owned, so bounded cleanup releases owned apps, the
- * client and the session lock on every outcome.
+ * desktop session mutex, the CLI client and the case-nested timeout budgets
+ * are all handled inside {@link DesktopSession#open(dev.e2e.core.config.E2eConfig,
+ * dev.e2e.core.budget.TimeoutBudgets)}. The session is registered
+ * framework-owned, so bounded cleanup releases owned apps, the client and
+ * the session lock on every outcome. Installation covers both plain and
+ * template ({@code @ParameterizedTest}) invocations via the shared
+ * {@link SessionInstallingExtension} base.
  *
  * <p>Requires {@code drivers.agent-desktop.path} (and optionally
- * {@code drivers.agent-desktop.state-dir}, {@code desktop.foreground-input},
- * {@code desktop.session-lock.*}) to be configured through the standard
- * config layers before the first {@code desktopSession()} call. Cases that
- * explicitly require Desktop ({@code @E2eCase(requires = DESKTOP)} or
- * {@code @Tag("desktop")}) additionally pass through
+ * {@code drivers.agent-desktop.state-dir}, {@code drivers.agent-desktop.version},
+ * {@code drivers.agent-desktop.protocol-versions},
+ * {@code desktop.foreground-input}, {@code desktop.session-lock.*},
+ * {@code app.path}/{@code app.args}/{@code app.attach-existing}/
+ * {@code window.title}/{@code window.app-name}) to be configured through the
+ * standard config layers before the first {@code desktopSession()} call.
+ * Cases that explicitly require Desktop ({@code @E2eCase(requires = DESKTOP)}
+ * or {@code @Tag("desktop")}) additionally pass through
  * {@code DesktopSupport} preflight during init.
  */
-public class DesktopExtension implements InvocationInterceptor {
+public class DesktopExtension extends SessionInstallingExtension {
 
     static {
         // Cross-cutting failure capture (action summary, driver stderr tail,
@@ -49,8 +49,6 @@ public class DesktopExtension implements InvocationInterceptor {
         FailureEvidenceHooks.add(DesktopFailureEvidence.INSTANCE);
     }
 
-    private final SessionFactory factory;
-
     /** Auto-detected/default constructor: sessions from the case config. */
     public DesktopExtension() {
         this(DesktopSession.junitSessionFactory());
@@ -58,33 +56,17 @@ public class DesktopExtension implements InvocationInterceptor {
 
     /** Extension bound to a specific session factory (tests/custom setups). */
     public DesktopExtension(SessionFactory factory) {
-        if (factory == null) {
-            throw new IllegalArgumentException("factory must not be null");
-        }
-        this.factory = factory;
+        super(factory);
     }
 
     @Override
-    public void interceptTestMethod(Invocation<Void> invocation,
-                                     ReflectiveInvocationContext<Method> invocationContext,
-                                     ExtensionContext extensionContext) throws Throwable {
-        E2eExtension.currentContext(extensionContext).ifPresent(context -> {
-            if (!context.hasDesktopSessionFactory()) {
-                context.installDesktopSessionFactory(factory);
-            }
-        });
-        invocation.proceed();
+    protected boolean hasSessionFactory(CaseContext context) {
+        return context.hasDesktopSessionFactory();
     }
 
     @Override
-    public void interceptTestTemplateMethod(Invocation<Void> invocation,
-                                            ReflectiveInvocationContext<Method> invocationContext,
-                                            ExtensionContext extensionContext) throws Throwable {
-        E2eExtension.currentContext(extensionContext).ifPresent(context -> {
-            if (!context.hasDesktopSessionFactory()) {
-                context.installDesktopSessionFactory(factory);
-            }
-        });
-        invocation.proceed();
+    protected void installSessionFactory(CaseContext context,
+                                         SessionFactory factory) {
+        context.installDesktopSessionFactory(factory);
     }
 }

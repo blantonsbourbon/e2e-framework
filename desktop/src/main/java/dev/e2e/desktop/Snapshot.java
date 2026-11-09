@@ -10,9 +10,11 @@ import java.util.Map;
  * its refs, completeness flags, and the parsed {@link SnapshotNode} root.
  *
  * <p>{@link #complete()} {@code false} means the read ran out of budget —
- * absence inside it proves nothing. {@link #requireComplete()} turns that into
- * the distinct {@link IncompleteObservationError}; "element not found" is a
- * different outcome and must not be conflated with it.
+ * absence inside it proves nothing. A payload missing the required
+ * {@code complete} flag or {@code tree} object is treated the same way
+ * (incomplete, never "complete and empty"). {@link #requireComplete()}
+ * turns that into the distinct {@link IncompleteObservationError}; "element
+ * not found" is a different outcome and must not be conflated with it.
  */
 public final class Snapshot {
 
@@ -34,13 +36,18 @@ public final class Snapshot {
         Map<String, Object> window = Json.obj(data, "window");
         this.windowId = window == null ? null : Json.str(window, "id");
         this.windowTitle = window == null ? null : Json.str(window, "title");
-        this.complete = !Boolean.FALSE.equals(Json.bool(data, "complete"));
+        Map<String, Object> tree = Json.obj(data, "tree");
+        // Required-field rule (spec: 缺失必填字段必须拒绝, 不完整观测 ≠ 无数据):
+        // a payload without an explicit `complete: true` AND a `tree` object
+        // is an INCOMPLETE observation — absence inside it proves nothing.
+        // It is never silently upgraded to "complete with an empty tree".
+        this.complete = Boolean.TRUE.equals(Json.bool(data, "complete"))
+                && tree != null;
         this.truncated = Json.bool(data, "truncated");
         Double n = Json.num(data, "nodes_observed");
         this.nodesObserved = n == null ? null : n.longValue();
         Double rc = Json.num(data, "ref_count");
         this.refCount = rc == null ? 0 : rc.longValue();
-        Map<String, Object> tree = Json.obj(data, "tree");
         this.root = tree == null ? null : SnapshotNode.parse(tree);
     }
 

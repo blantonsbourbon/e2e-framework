@@ -1,5 +1,9 @@
 package dev.e2e.desktop;
 
+import dev.e2e.core.budget.TimeoutBudget;
+import dev.e2e.core.budget.TimeoutBudgets;
+import dev.e2e.core.config.ConfigResolver;
+import dev.e2e.core.config.E2eConfig;
 import dev.e2e.core.error.ConfigError;
 import dev.e2e.core.error.DriverProtocolError;
 import dev.e2e.core.error.EnvironmentError;
@@ -31,17 +35,21 @@ class DesktopSessionTest {
     Path tempDir;
 
     private static final String ASSUME = "e2e.desktop.assume-interactive";
+    private static final String CONTRACT = "e2e.desktop.contract-test";
 
     @BeforeAll
     static void assumeInteractive() {
-        // Headless Linux CI has no DISPLAY; declare the session interactive
-        // so preflight exercises the fake driver rather than the OS gate.
+        // Headless Linux CI has no interactive Windows desktop; the
+        // contract-test scope marker lets preflight exercise the fake
+        // driver (production non-Windows selection still fails — A13).
         System.setProperty(ASSUME, "true");
+        System.setProperty(CONTRACT, "true");
     }
 
     @AfterAll
     static void restoreInteractive() {
         System.clearProperty(ASSUME);
+        System.clearProperty(CONTRACT);
     }
 
     private static Path javaBinary() {
@@ -254,20 +262,91 @@ class DesktopSessionTest {
         // Windows Session 0 / undetectable → fail.
         assertThrows(EnvironmentError.class, () ->
                 DesktopPreflight.checkInteractiveDesktop(
-                        "Microsoft Windows 11", Map.of("SESSIONNAME", "Services"), false));
+                        "Microsoft Windows 11", Map.of("SESSIONNAME", "Services"), false, false));
         assertThrows(EnvironmentError.class, () ->
                 DesktopPreflight.checkInteractiveDesktop(
-                        "Microsoft Windows 11", Map.of(), false));
+                        "Microsoft Windows 11", Map.of(), false, false));
         // Interactive Windows session → pass.
         assertDoesNotThrow(() -> DesktopPreflight.checkInteractiveDesktop(
-                "Microsoft Windows 11", Map.of("SESSIONNAME", "Console"), false));
-        // Non-Windows without display → fail; with display → pass.
+                "Microsoft Windows 11", Map.of("SESSIONNAME", "Console"), false, false));
+        // assume-interactive bypasses the Windows session-type check.
+        assertDoesNotThrow(() -> DesktopPreflight.checkInteractiveDesktop(
+                "Microsoft Windows 11", Map.of(), true, false));
+        // Non-Windows always fails in production — even with DISPLAY set or
+        // an assume-interactive declaration (A13).
         assertThrows(EnvironmentError.class, () ->
-                DesktopPreflight.checkInteractiveDesktop("Linux", Map.of(), false));
+                DesktopPreflight.checkInteractiveDesktop("Linux", Map.of(), false, false));
+        assertThrows(EnvironmentError.class, () ->
+                DesktopPreflight.checkInteractiveDesktop(
+                        "Linux", Map.of("DISPLAY", ":0"), false, false));
+        assertThrows(EnvironmentError.class, () ->
+                DesktopPreflight.checkInteractiveDesktop("Linux", Map.of(), true, false));
+        // The only non-Windows pass is the contract-test scope.
         assertDoesNotThrow(() -> DesktopPreflight.checkInteractiveDesktop(
-                "Linux", Map.of("DISPLAY", ":0"), false));
-        // Explicit assume-interactive declaration always passes.
-        assertDoesNotThrow(() -> DesktopPreflight.checkInteractiveDesktop(
-                "Linux", Map.of(), true));
+                "Linux", Map.of(), false, true));
+    }
+
+    // ================================================================ config-driven launch (P2)
+
+    @Test
+    void launchSpecFromE2eConfigMapsAppKeys() {
+        E2eConfig config = ConfigResolver.of(Map.of(), Map.of(), Map.of(
+                "app.path", "MyApp.exe",
+                "app.args", "--foo,--bar baz",
+                "app.attach-existing", "true",
+                "window.title", "My Window",
+                "timeouts.action", "45s")).resolve();
+        LaunchSpec spec = LaunchSpec.fromE2eConfig(config);
+        assertEquals("MyApp.exe", spec.app());
+        assertEquals(List.of("--foo", "--bar baz"), spec.args());
+        assertFalse(spec.noAttach(), "attach-existing=true keeps CLI attach behaviour");
+        assertEquals(Duration.ofSeconds(45), spec.timeout());
+    }
+
+    @Test
+    void launchSpecFromE2eConfigDefaultsToNoAttachAndRequiresAppPath() {
+        E2eConfig config = ConfigResolver.of(Map.of(), Map.of(),
+                Map.of("app.path", "MyApp.exe")).resolve();
+        LaunchSpec spec = LaunchSpec.fromE2eConfig(config);
+        assertTrue(spec.noAttach(), "attach-existing=false (default) → --no-attach");
+        assertTrue(spec.args().isEmpty());
+
+        E2eConfig noApp = ConfigResolver.of(Map.of(), Map.of(), Map.of()).resolve();
+        ConfigError error = assertThrows(ConfigError.class,
+                () -> LaunchSpec.fromE2eConfig(noApp));
+        assertTrue(String.valueOf(error.context()).contains("app.path"));
+    }
+
+    // ================================================================ nested budgets (P7)
+
+    @Test
+    void sessionAppBudgetsNestInsideCaseBudget() throws IOException {
+        writeFixture("fakecalc", CALC);
+        // Case budget 80ms, action/assertion caps far larger: every default
+        // desktop budget must be bounded by the REMAINING case budget, not
+        // reset to its own cap (spec: 嵌套调用采用剩余预算与自身上限中的较小值).
+        E2eConfig e2e = ConfigResolver.of(Map.of(), Map.of(), Map.of(
+                "timeouts.case", "80ms",
+                "timeouts.action", "30s",
+                "timeouts.assertion", "30s")).resolve();
+        TimeoutBudgets caseBudgets = TimeoutBudgets.from(e2e);
+        DesktopBudgets desktopBudgets = DesktopBudgets.of(caseBudgets);
+
+        try (AgentDesktopClient client = new AgentDesktopClient(uiConfig(false));
+             DesktopApp app = DesktopApp.launch(client, LaunchSpec.of("fakecalc"))) {
+            app.budgets(desktopBudgets);
+            DesktopWindow window = app.primaryWindow();
+
+            TimeoutBudget action = window.actionBudget();
+            assertEquals(Duration.ofSeconds(30), action.cap());
+            assertTrue(action.remaining().toMillis() <= 80,
+                    "action budget must be bounded by remaining case budget, was "
+                            + action.remaining());
+
+            TimeoutBudget assertion = window.assertionBudget();
+            assertTrue(assertion.remaining().toMillis() <= 80,
+                    "assertion budget must be bounded by remaining case budget, was "
+                            + assertion.remaining());
+        }
     }
 }

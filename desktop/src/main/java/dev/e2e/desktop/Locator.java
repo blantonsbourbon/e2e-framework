@@ -518,7 +518,7 @@ public final class Locator {
     // ---------- action engine ----------
 
     private TimeoutBudget defaultBudget() {
-        return DesktopWindow.defaultBudget(window);
+        return window.actionBudget();
     }
 
     /**
@@ -540,12 +540,9 @@ public final class Locator {
                                 "role", String.valueOf(element.role()),
                                 "name", String.valueOf(element.name())));
             }
-            List<String> args = new ArrayList<>();
-            args.add(command);
-            args.add(element.refId());
-            args.addAll(extraArgs);
             try {
-                CommandResult result = window.app().client().execute(args, budget);
+                CommandResult result = window.executeRefAction(command,
+                        element.refId(), extraArgs, budget);
                 return ActionResult.parse(result.data());
             } catch (DriverOperationError e) {
                 if (DesktopErrors.safelyRetryable(e)) {
