@@ -13,6 +13,10 @@ dependencies {
     // JUnit Platform + Allure integration inside DesktopChainVerificationTest.
     testImplementation project(':allure')
     testImplementation libs.junit.platform.launcher
+
+    // Ticket #12 (A8): cross-end cases need the real Web session
+    // (WebExtension + Playwright) alongside the fake desktop driver.
+    testImplementation project(':web')
 }
 
 tasks.named('test') {
