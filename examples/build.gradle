@@ -1,0 +1,7 @@
+dependencies {
+    implementation project(':core')
+    implementation project(':junit')
+    implementation project(':web')
+    implementation project(':desktop')
+    implementation project(':allure')
+}
