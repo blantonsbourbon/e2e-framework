@@ -124,6 +124,22 @@ jobs:
           }
       - name: Install matching Chromium
         run: .\gradlew.bat --no-daemon :web:installBrowsers -PplaywrightBrowsers=chromium
+      - name: Compile additional WinForms fixture
+        run: |
+          New-Item -ItemType Directory -Force artifacts/winforms-fixture | Out-Null
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" `
+            /nologo /target:winexe /platform:anycpu /codepage:65001 `
+            /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+            "/win32manifest:$env:GITHUB_WORKSPACE/fixtures/e2e-desktop-fixture/app.manifest" `
+            "/out:$env:GITHUB_WORKSPACE/artifacts/winforms-fixture/E2eDesktopFixture.exe" `
+            fixtures/e2e-desktop-fixture/Program.cs
+          exit $LASTEXITCODE
+      - name: Archive additional WinForms fixture
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-winforms-fixture-${{ github.run_attempt }}
+          path: artifacts/winforms-fixture/
+          if-no-files-found: error
       - name: Build and run real Web acceptance
         env:
           E2E_ALLURE_NODE: ${{ runner.name }}

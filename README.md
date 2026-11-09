@@ -94,6 +94,10 @@ gradlew.bat :examples:desktopAcceptance :examples:crossAcceptance -De2e.desktop.
 gradlew.bat :allure:allureReport
 ```
 
+The parallel implementation's [WinForms fixture](fixtures/e2e-desktop-fixture/README.md)
+is retained as an additional Windows test target, with a current [Desktop usage guide](docs/desktop-testing.md).
+The [shell CI entrypoint](ci/README.md) also uses the consolidated framework tasks.
+
 ## Selection, parallelism and attempts
 
 IDE and ordinary Gradle/JUnit execution use the extension without retries. The production launcher owns explicit whole-case retries and treats zero selected cases as an error:

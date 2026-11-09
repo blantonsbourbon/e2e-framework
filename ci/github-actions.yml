@@ -1,0 +1,33 @@
+# Optional single-node example. The active matrix is .github/workflows/backend.yml.
+name: e2e-shell-example
+"on":
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      E2E_TIMEOUT_CLEANUP: PT30S
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-java@v6.2.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6.4.1
+      - name: Provision Chromium
+        run: ./gradlew --no-daemon :web:installBrowsers -PplaywrightBrowsers=chromium -PplaywrightWithDeps=true
+      - name: Run selected suite and generate diagnostics
+        run: bash ci/e2e-ci.sh
+      - name: Archive raw and merged results plus HTML
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: shell-example-results
+          path: |
+            build/allure-results/
+            allure/build/merged-allure-results/
+            allure/build/allure-report/
+          if-no-files-found: warn
