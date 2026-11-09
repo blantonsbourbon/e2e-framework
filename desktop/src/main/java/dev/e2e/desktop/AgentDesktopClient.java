@@ -123,6 +123,9 @@ public final class AgentDesktopClient implements AutoCloseable {
                     null, "BUDGET_EXHAUSTED", baseContext(arguments.get(0)));
         }
 
+        boolean budgetBound = parentBudget != null
+                && parentBudget.remaining().compareTo(config.callTimeout()) <= 0;
+
         List<String> command = new ArrayList<>(
                 config.prefixArguments().size() + arguments.size() + 1);
         command.add(config.executable().toString());
@@ -139,7 +142,7 @@ public final class AgentDesktopClient implements AutoCloseable {
                     e, null, baseContext(arguments.get(0)));
         }
 
-        return interpret(arguments.get(0), process, remaining);
+        return interpret(arguments.get(0), process, remaining, budgetBound);
     }
 
     /**
@@ -187,10 +190,13 @@ public final class AgentDesktopClient implements AutoCloseable {
     // ---------- validation ----------
 
     private CommandResult interpret(String commandName, ProcessResult process,
-                                    Duration timeout) {
+                                    Duration timeout, boolean budgetBound) {
         Map<String, String> ctx = baseContext(commandName);
         ctx.put("exitCode", String.valueOf(process.exitCode()));
         ctx.put("timeoutMs", String.valueOf(timeout.toMillis()));
+        if (budgetBound) {
+            ctx.put("budgetBound", "true");
+        }
 
         if (process.interrupted()) {
             throw new DriverOperationError(

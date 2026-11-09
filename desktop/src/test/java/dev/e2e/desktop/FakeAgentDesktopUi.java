@@ -38,7 +38,9 @@ import java.util.Set;
  *       process layer normalizes it to {@code {"items":[...]}}).</li>
  *   <li>State lives under {@code AGENT_DESKTOP_HOME}: {@code state.json}
  *       (apps+windows), {@code trees/<window>.json}, {@code fixtures/<app>.json}
- *       (launch blueprints), {@code snapshots/}, {@code script.json} (error
+ *       (launch blueprints, including {@code windowTemplates} materialized
+ *       by {@code openWindow}/{@code closeWindow} node effects),
+ *       {@code snapshots/}, {@code script.json} (error
  *       injection, delayed mutations, forced incomplete observations).</li>
  * </ul>
  */
@@ -446,7 +448,9 @@ final class FakeAgentDesktopUi {
         w.put("app_name", app);
         w.put("pid", pid);
         w.put("process_instance", "fake-" + pid);
-        w.put("visible", true);
+        Object visibleFlag = fixtureWindow == null ? null
+                : fixtureWindow.get("visible");
+        w.put("visible", visibleFlag instanceof Boolean b ? b : true);
         w.put("is_focused", false);
         w.put("accessible", true);
         w.put("minimized", false);
@@ -957,7 +961,8 @@ final class FakeAgentDesktopUi {
     // ================================================================ ref resolution & actions
 
     private record Resolved(Map<String, Object> node, Map<String, Object> window,
-                            String snapshotId, Map<String, Object> tree) {
+                            String snapshotId, Map<String, Object> tree,
+                            Map<String, Object> state) {
     }
 
     private static Resolved resolveRef(String ref) {
@@ -1009,7 +1014,7 @@ final class FakeAgentDesktopUi {
         List<Object> path = Json.asList(entry.get("path"));
         Map<String, Object> atPath = path == null ? null : nodeAtPath(tree, path);
         if (atPath != null && identityMatches(atPath, entry)) {
-            return new Resolved(atPath, w, snapshotId, tree);
+            return new Resolved(atPath, w, snapshotId, tree, state);
         }
         // Re-identify by counting live identity matches in the window.
         List<Map<String, Object>> matches = new ArrayList<>();
@@ -1027,7 +1032,7 @@ final class FakeAgentDesktopUi {
                     "not_delivered", "safe",
                     Map.of("kind", "saved_ref_ambiguous"), null);
         }
-        return new Resolved(matches.get(0), w, snapshotId, tree);
+        return new Resolved(matches.get(0), w, snapshotId, tree, state);
     }
 
     private static Map<String, Object> nodeAtPath(Map<String, Object> root,
@@ -1149,11 +1154,27 @@ final class FakeAgentDesktopUi {
         return ps;
     }
 
-    private static void applyNodeEffect(Map<String, Object> node,
-                                        Map<String, Object> tree) {
+    /**
+     * Applies a node's {@code effect} block to the window tree. Besides the
+     * in-tree mutations ({@code set}/{@code value}/{@code increment}/
+     * {@code addState}/{@code removeState}/{@code remove}), effects may open
+     * or close sibling windows of the same app — modelling real apps whose
+     * controls spawn dialogs ({@code "openWindow":"<templateId>"}) or destroy
+     * them ({@code "closeWindow":"<windowId>"}). Window templates live under
+     * {@code windowTemplates} in the app's fixture file and are materialized
+     * into live state on first use, mirroring a real UIA tree gaining/losing
+     * a top-level window.
+     *
+     * @return true when the app's window set changed (caller must saveState)
+     */
+    private static boolean applyNodeEffect(Map<String, Object> node,
+                                           Map<String, Object> tree,
+                                           Map<String, Object> window,
+                                           Map<String, Object> state) {
+        boolean windowsChanged = false;
         Object effect = node.get("effect");
         if (!(effect instanceof Map)) {
-            return;
+            return false;
         }
         @SuppressWarnings("unchecked")
         Map<String, Object> eff = (Map<String, Object>) effect;
@@ -1171,7 +1192,7 @@ final class FakeAgentDesktopUi {
         }
         Object setObj = eff.get("set");
         if (setObj instanceof Map) {
-            applySet(target, Json.asObject(setObj));
+            applySet(target, expandFieldRefs(tree, Json.asObject(setObj)));
         }
         if (eff.get("value") != null) {
             target.put("value", eff.get("value"));
@@ -1193,6 +1214,80 @@ final class FakeAgentDesktopUi {
         }
         if (Boolean.TRUE.equals(eff.get("remove"))) {
             removeNode(tree, node);
+        }
+        String openWindow = Json.str(eff, "openWindow");
+        if (openWindow != null) {
+            openWindowTemplate(state, window, openWindow);
+            windowsChanged = true;
+        }
+        String closeWindow = Json.str(eff, "closeWindow");
+        if (closeWindow != null) {
+            closeWindow(state, closeWindow);
+            windowsChanged = true;
+        }
+        return windowsChanged;
+    }
+
+    /**
+     * Materializes a {@code windowTemplates} entry from the app's fixture
+     * file into live window state. Idempotent: an already-open window id is
+     * left untouched (mirrors "show existing window" semantics).
+     */
+    private static void openWindowTemplate(Map<String, Object> state,
+                                           Map<String, Object> fromWindow,
+                                           String templateId) {
+        String app = Json.str(fromWindow, "app");
+        Map<String, Object> fixture = app == null ? null : fixture(app);
+        Map<String, Object> templates = fixture == null ? null
+                : Json.obj(fixture, "windowTemplates");
+        Map<String, Object> tpl = templates == null ? null
+                : Json.asObject(templates.get(templateId));
+        if (tpl == null) {
+            throw new FakeFailure("WINDOW_NOT_FOUND",
+                    "no window template '" + templateId + "' for app '" + app + "'",
+                    "not_delivered", "safe", null, null);
+        }
+        Map<String, Object> winMap = windows(state);
+        if (winMap.containsKey(templateId)) {
+            return;
+        }
+        // Inherit pid/process_instance from a sibling window of the same app.
+        long pid = 0;
+        String processInstance = null;
+        for (Map.Entry<String, Object> e : winMap.entrySet()) {
+            Map<String, Object> sibling = Json.asObject(e.getValue());
+            if (sibling != null && app != null
+                    && app.equals(Json.str(sibling, "app"))) {
+                Double p = Json.num(sibling, "pid");
+                pid = p == null ? 0 : p.longValue();
+                processInstance = Json.str(sibling, "process_instance");
+                break;
+            }
+        }
+        String title = Json.str(tpl, "title") != null
+                ? Json.str(tpl, "title") : templateId;
+        Map<String, Object> w = newWindow(app, pid, templateId, title, tpl);
+        if (processInstance != null) {
+            w.put("process_instance", processInstance);
+        }
+        winMap.put(templateId, w);
+        Map<String, Object> tree = Json.obj(tpl, "tree");
+        saveTree(templateId, tree == null
+                ? Map.of("role", "window", "name", title, "children", List.of())
+                : deepCopy(tree));
+    }
+
+    /** Removes a live window and its tree — the window is gone for good. */
+    private static void closeWindow(Map<String, Object> state, String windowId) {
+        Map<String, Object> winMap = windows(state);
+        if (winMap.remove(windowId) == null) {
+            throw new FakeFailure("WINDOW_NOT_FOUND",
+                    "window '" + windowId + "' not found",
+                    "not_delivered", "safe", null, null);
+        }
+        try {
+            Files.deleteIfExists(file("trees/" + windowId + ".json"));
+        } catch (IOException ignored) {
         }
     }
 
@@ -1235,6 +1330,42 @@ final class FakeAgentDesktopUi {
             }
         }
         return true;
+    }
+
+    /**
+     * Expands {@code {field:<node name>}} placeholders inside {@code set}
+     * values with the CURRENT {@code value} of the first tree node carrying
+     * that accessible name — lets click effects echo live control state
+     * (e.g. {@code "saved:{field:NameField}"}) like a real app would.
+     */
+    private static Map<String, Object> expandFieldRefs(Map<String, Object> tree,
+                                                       Map<String, Object> set) {
+        if (set == null) {
+            return null;
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile(
+                "\\{field:([^}]+)\\}");
+        for (Map.Entry<String, Object> e : set.entrySet()) {
+            Object v = e.getValue();
+            if (v instanceof String s && s.contains("{field:")) {
+                java.util.regex.Matcher m = p.matcher(s);
+                StringBuilder sb = new StringBuilder();
+                while (m.find()) {
+                    Map<String, Object> field = findFirst(tree,
+                            Map.of("name", m.group(1)));
+                    Object fv = field == null ? "" : field.get("value");
+                    m.appendReplacement(sb,
+                            java.util.regex.Matcher.quoteReplacement(
+                                    fv == null ? "" : String.valueOf(fv)));
+                }
+                m.appendTail(sb);
+                out.put(e.getKey(), sb.toString());
+            } else {
+                out.put(e.getKey(), v);
+            }
+        }
+        return out;
     }
 
     private static void applySet(Map<String, Object> node, Map<String, Object> set) {
@@ -1341,30 +1472,27 @@ final class FakeAgentDesktopUi {
         String wid = String.valueOf(w.get("id"));
         // Mutate the SAME tree instance the ref was resolved against.
         Map<String, Object> tree = resolved.tree();
+        Map<String, Object> state = resolved.state();
 
         switch (command) {
             case "click" -> {
                 requireAction(node, "Click");
-                applyNodeEffect(node, tree);
-                saveTree(wid, tree);
+                applyClickEffect(resolved, node, tree, state, wid);
                 actionOk(command, "delivered_unverified", "unsafe", null);
             }
             case "double-click" -> {
                 requireAction(node, "DoubleClick", "Click");
-                applyNodeEffect(node, tree);
-                saveTree(wid, tree);
+                applyClickEffect(resolved, node, tree, state, wid);
                 actionOk(command, "delivered_unverified", "unsafe", null);
             }
             case "triple-click" -> {
                 requireAction(node, "TripleClick", "Click");
-                applyNodeEffect(node, tree);
-                saveTree(wid, tree);
+                applyClickEffect(resolved, node, tree, state, wid);
                 actionOk(command, "delivered_unverified", "unsafe", null);
             }
             case "right-click" -> {
                 requireAction(node, "ContextMenu", "RightClick", "Click");
-                applyNodeEffect(node, tree);
-                saveTree(wid, tree);
+                applyClickEffect(resolved, node, tree, state, wid);
                 actionOk(command, "delivered_unverified", "unsafe", null);
             }
             case "set-value" -> {
@@ -1461,6 +1589,26 @@ final class FakeAgentDesktopUi {
             default -> throw new FakeFailure("INVALID_ARGS",
                     "unknown action '" + command + "'", "not_delivered", "safe",
                     null, null);
+        }
+    }
+
+    /**
+     * Applies a click-family effect then persists: the window tree is saved
+     * only while its window is still live (a {@code closeWindow} effect may
+     * have destroyed it), and window-set changes are saved to state.
+     */
+    private static void applyClickEffect(Resolved resolved,
+                                         Map<String, Object> node,
+                                         Map<String, Object> tree,
+                                         Map<String, Object> state,
+                                         String wid) {
+        boolean windowsChanged = applyNodeEffect(node, tree,
+                resolved.window(), state);
+        if (windows(state).containsKey(wid)) {
+            saveTree(wid, tree);
+        }
+        if (windowsChanged) {
+            saveState(state);
         }
     }
 

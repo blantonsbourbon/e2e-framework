@@ -3,6 +3,7 @@ package dev.e2e.desktop;
 import dev.e2e.core.budget.TimeoutBudget;
 import dev.e2e.core.error.AssertionFailure;
 import dev.e2e.core.error.DriverOperationError;
+import dev.e2e.core.error.LocatorTimeoutError;
 
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -203,6 +204,11 @@ public final class Expectation {
                     fail(what, expected, budget, last, start);
                 }
                 throw e;
+            } catch (LocatorTimeoutError e) {
+                // The bounded read hit the budget tail (e.g. a budget-truncated
+                // snapshot call) — report the last observed state.
+                fail(what, expected, budget, last, start);
+                throw e; // unreachable; fail() always throws
             }
             if (condition.test(last)) {
                 return this;
