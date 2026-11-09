@@ -33,6 +33,8 @@ class ConfigResolverTest {
         assertEquals(1, config.maxConcurrency());
         assertEquals(0, config.maxReruns());
         assertEquals(AttachmentPolicy.ON_FAILURE, config.attachmentPolicy());
+        assertFalse(config.allowEmptySelection());
+        assertTrue(config.sensitiveScreenshots());
         assertFalse(config.attachToExisting());
         assertFalse(config.desktopForegroundInput());
         assertEquals(List.of(), config.appArgs());
@@ -78,16 +80,19 @@ class ConfigResolverTest {
 
     @Test
     void environmentVariablesUseCanonicalE2eNames() {
-        E2eConfig config = resolver(Map.of(
-                "E2E_RUN_TARGET", "staging",
-                "E2E_BASE_URL", "https://staging.example.com",
-                "E2E_BROWSER_NAME", "webkit",
-                "E2E_MODE", "headed",
-                "E2E_APP_ATTACH_EXISTING", "true",
-                "E2E_WINDOW_TITLE", "Main Window",
-                "E2E_TIMEOUTS_ACTION", "PT45S",
-                "E2E_EXECUTION_MAX_RERUNS", "2",
-                "E2E_ATTACHMENTS_POLICY", "always"), Map.of(), Map.of()).resolve();
+        E2eConfig config = resolver(Map.ofEntries(
+                Map.entry("E2E_RUN_TARGET", "staging"),
+                Map.entry("E2E_BASE_URL", "https://staging.example.com"),
+                Map.entry("E2E_BROWSER_NAME", "webkit"),
+                Map.entry("E2E_MODE", "headed"),
+                Map.entry("E2E_APP_ATTACH_EXISTING", "true"),
+                Map.entry("E2E_WINDOW_TITLE", "Main Window"),
+                Map.entry("E2E_TIMEOUTS_ACTION", "PT45S"),
+                Map.entry("E2E_EXECUTION_MAX_RERUNS", "2"),
+                Map.entry("E2E_ATTACHMENTS_POLICY", "always"),
+                Map.entry("E2E_EXECUTION_ALLOW_EMPTY", "true"),
+                Map.entry("E2E_ATTACHMENTS_SENSITIVE_SCREENSHOTS", "false")),
+                Map.of(), Map.of()).resolve();
 
         assertEquals("staging", config.runTarget());
         assertEquals("https://staging.example.com", config.baseUrl());
@@ -98,6 +103,8 @@ class ConfigResolverTest {
         assertEquals(Duration.ofSeconds(45), config.actionTimeout());
         assertEquals(2, config.maxReruns());
         assertEquals(AttachmentPolicy.ALWAYS, config.attachmentPolicy());
+        assertTrue(config.allowEmptySelection());
+        assertFalse(config.sensitiveScreenshots());
     }
 
     @Test
@@ -238,6 +245,8 @@ class ConfigResolverTest {
                         .resultsDirectory("/results")
                         .allureResultsDirectory("/allure")
                         .attachmentPolicy(AttachmentPolicy.DISABLED)
+                        .allowEmptySelection(true)
+                        .sensitiveScreenshots(false)
                         .build());
 
         assertEquals("case-run", config.runTarget());
@@ -260,5 +269,7 @@ class ConfigResolverTest {
         assertEquals("/results", config.resultsDirectory());
         assertEquals("/allure", config.allureResultsDirectory());
         assertEquals(AttachmentPolicy.DISABLED, config.attachmentPolicy());
+        assertTrue(config.allowEmptySelection());
+        assertFalse(config.sensitiveScreenshots());
     }
 }

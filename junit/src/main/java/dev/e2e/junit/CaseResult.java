@@ -11,14 +11,16 @@ import java.util.List;
  * (init → body → failure evidence → bounded cleanup → result).
  *
  * <p>{@link #caseId()} plus {@link #paramKey()} form the stable logical
- * identity; {@link #uniqueId()} distinguishes concrete JUnit invocations
- * (including reruns/attempts).
+ * identity; {@link #uniqueId()} distinguishes concrete JUnit invocations;
+ * {@link #attempt()} is the 1-based whole-case rerun ordinal assigned by
+ * {@link E2eExecution} (always {@code 1} for plain single-pass runs).
  */
 public record CaseResult(
         String caseId,
         String paramKey,
         String displayName,
         String uniqueId,
+        int attempt,
         Outcome outcome,
         ErrorKind errorKind,
         FailurePhase phase,
@@ -46,6 +48,11 @@ public record CaseResult(
 
     public CaseResult {
         diagnostics = diagnostics == null ? List.of() : List.copyOf(diagnostics);
+    }
+
+    /** Whether this result is a rerun attempt ({@code attempt > 1}). */
+    public boolean isRerun() {
+        return attempt > 1;
     }
 
     /** Logical case identity: {@code caseId} or {@code caseId[paramKey]}. */

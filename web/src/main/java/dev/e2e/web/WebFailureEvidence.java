@@ -59,8 +59,13 @@ public final class WebFailureEvidence implements FailureEvidenceHook {
                 () -> consoleLog(session).getBytes(StandardCharsets.UTF_8));
         // Screenshot last: it is the most likely capture to fail (e.g. a
         // crashed renderer), and the cheap text evidence is already attached.
-        capture(context, problems, "failure-screenshot.png", "image/png",
-                session.page()::screenshot);
+        // attachments.sensitive-screenshots=false suppresses it entirely —
+        // pixels may show credentials that cannot be reliably redacted
+        // (spec: 无法可靠脱敏时不采集该附件).
+        if (context.config().sensitiveScreenshots()) {
+            capture(context, problems, "failure-screenshot.png", "image/png",
+                    "screenshot", session.page()::screenshot);
+        }
 
         if (!problems.isEmpty()) {
             IllegalStateException aggregate = new IllegalStateException(
@@ -74,8 +79,15 @@ public final class WebFailureEvidence implements FailureEvidenceHook {
     private static void capture(CaseContext context, List<Throwable> problems,
                                 String name, String mediaType,
                                 ThrowingBytes supplier) {
+        capture(context, problems, name, mediaType, "other", supplier);
+    }
+
+    private static void capture(CaseContext context, List<Throwable> problems,
+                                String name, String mediaType, String kind,
+                                ThrowingBytes supplier) {
         try {
-            context.attachEvidence(Evidence.of(name, mediaType, supplier.get()));
+            context.attachEvidence(Evidence.of(name, mediaType, kind,
+                    supplier.get(), false));
         } catch (Throwable t) {
             problems.add(t);
         }

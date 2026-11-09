@@ -32,9 +32,12 @@ public final class ConfigKeys {
     public static final String TIMEOUTS_CLEANUP = "timeouts.cleanup";
     public static final String EXECUTION_CONCURRENCY = "execution.concurrency";
     public static final String EXECUTION_MAX_RERUNS = "execution.max-reruns";
+    public static final String EXECUTION_ALLOW_EMPTY = "execution.allow-empty";
     public static final String RESULTS_DIRECTORY = "results.directory";
     public static final String RESULTS_ALLURE_DIRECTORY = "results.allure-directory";
     public static final String ATTACHMENTS_POLICY = "attachments.policy";
+    public static final String ATTACHMENTS_SENSITIVE_SCREENSHOTS =
+            "attachments.sensitive-screenshots";
     public static final String WEB_TRACE = "web.trace";
     public static final String WEB_VIDEO = "web.video";
 

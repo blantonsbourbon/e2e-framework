@@ -67,9 +67,11 @@ public final class CaseOverrides {
         public Builder cleanupTimeout(Duration v) { return put(ConfigKeys.TIMEOUTS_CLEANUP, v); }
         public Builder maxConcurrency(int v) { return put(ConfigKeys.EXECUTION_CONCURRENCY, v); }
         public Builder maxReruns(int v) { return put(ConfigKeys.EXECUTION_MAX_RERUNS, v); }
+        public Builder allowEmptySelection(boolean v) { return put(ConfigKeys.EXECUTION_ALLOW_EMPTY, v); }
         public Builder resultsDirectory(String v) { return put(ConfigKeys.RESULTS_DIRECTORY, v); }
         public Builder allureResultsDirectory(String v) { return put(ConfigKeys.RESULTS_ALLURE_DIRECTORY, v); }
         public Builder attachmentPolicy(AttachmentPolicy v) { return put(ConfigKeys.ATTACHMENTS_POLICY, v); }
+        public Builder sensitiveScreenshots(boolean v) { return put(ConfigKeys.ATTACHMENTS_SENSITIVE_SCREENSHOTS, v); }
         public Builder webTrace(boolean v) { return put(ConfigKeys.WEB_TRACE, v); }
         public Builder webVideo(boolean v) { return put(ConfigKeys.WEB_VIDEO, v); }
 

@@ -2,6 +2,7 @@ package dev.e2e.allure.fixtures;
 
 import dev.e2e.core.error.EnvironmentError;
 import dev.e2e.core.scope.StepHandle;
+import dev.e2e.core.secret.Secrets;
 import dev.e2e.core.step.Evidence;
 import dev.e2e.core.step.Step;
 import dev.e2e.junit.CaseContext;
@@ -13,7 +14,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -110,5 +113,65 @@ public class AllureCases {
             step.succeed();
         }
         assertTrue(value > 0);
+    }
+
+    // ---- ticket #14 hardening fixtures ----
+
+    /** Seeded fake credential used by the secrets-masking case (A16). */
+    public static final String FAKE_SECRET = "Sup3rSecretValue!";
+
+    static final AtomicInteger FLAKY_ATTEMPTS = new AtomicInteger();
+
+    public static void resetFlaky() {
+        FLAKY_ATTEMPTS.set(0);
+    }
+
+    /**
+     * Seeds a credential through every channel the framework serializes:
+     * step parameters (sensitive name + embedded value), step text, text
+     * evidence, a sensitive binary evidence item, and the failure message.
+     * The case FAILS so statusDetails/diagnostics paths are exercised too.
+     */
+    @Test
+    void sensitiveDataIsMasked(CaseContext context) {
+        Secrets.register(FAKE_SECRET);
+        try (StepHandle step = context.beginStep(Step.of(
+                "login as " + FAKE_SECRET,
+                Map.of("apiToken", FAKE_SECRET,
+                        "note", "prefix-" + FAKE_SECRET + "-suffix",
+                        "user", "bob")))) {
+            step.attach(Evidence.of("step-creds.txt", "text/plain",
+                    ("step password=" + FAKE_SECRET)
+                            .getBytes(StandardCharsets.UTF_8)));
+            step.attach(Evidence.of("opaque.bin", "application/octet-stream",
+                    new byte[]{1, 2, 3, 4}, true));
+            step.fail(new AssertionError("bad credentials: " + FAKE_SECRET));
+        }
+        context.attachEvidence(Evidence.of("creds.txt", "text/plain",
+                ("password=" + FAKE_SECRET).getBytes(StandardCharsets.UTF_8)));
+        assertEquals(1, 2, "deliberate failure carrying " + FAKE_SECRET);
+    }
+
+    /**
+     * Attaches artifacts of every sensitivity class so tests can verify the
+     * {@code attachments.sensitive-screenshots} policy end to end (A16).
+     */
+    @Test
+    void sensitiveArtifactsRespectPolicy(CaseContext context) {
+        context.attachEvidence(Evidence.of("shot.png", "image/png",
+                "screenshot", new byte[]{(byte) 0x89, 'P', 'N', 'G'}, false));
+        context.attachEvidence(Evidence.of("uia-tree.json", "application/json",
+                "snapshot", "{\"root\":{}}".getBytes(StandardCharsets.UTF_8),
+                false));
+        context.attachEvidence(Evidence.of("plain-note.txt", "text/plain",
+                "harmless".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** Fails its first attempt only — for rerun/Allure history verification. */
+    @Test
+    void flakyPassesOnRerun() {
+        if (FLAKY_ATTEMPTS.getAndIncrement() == 0) {
+            throw new AssertionError("first attempt fails deliberately");
+        }
     }
 }

@@ -1,19 +1,15 @@
 package dev.e2e.allure;
 
 import dev.e2e.junit.CaseResult;
-import dev.e2e.junit.CaseResultListener;
-import dev.e2e.junit.CaseResults;
+import dev.e2e.junit.E2eExecution;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
-import org.junit.platform.launcher.Launcher;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
-import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import org.junit.platform.launcher.listeners.TestExecutionSummary;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Runs fixture classes through the real JUnit Platform with the full wiring a
@@ -21,6 +17,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * service-loaded Allure platform listener, {@code E2eExtension} and the
  * framework's step/evidence bridges. Each run writes Allure results into an
  * isolated {@code resultsDir}.
+ *
+ * <p>All runs go through {@link E2eExecution} — the single execution layer —
+ * so {@code execution.max-reruns} applies here exactly as it would for a
+ * consumer (ticket #14).
  */
 final class AllureFixtureRunner {
 
@@ -44,17 +44,7 @@ final class AllureFixtureRunner {
                         "junit.jupiter.extensions.autodetection.enabled", "true")
                 .build();
 
-        List<CaseResult> results = new CopyOnWriteArrayList<>();
-        CaseResultListener listener = results::add;
-        CaseResults.addListener(listener);
-        try {
-            Launcher launcher = LauncherFactory.create();
-            SummaryGeneratingListener summaryListener = new SummaryGeneratingListener();
-            launcher.execute(request, summaryListener);
-            return new Run(summaryListener.getSummary(), List.copyOf(results), resultsDir);
-        } finally {
-            CaseResults.removeListener(listener);
-        }
+        return toRun(E2eExecution.run(LauncherFactory.create(), request), resultsDir);
     }
 
     /**
@@ -71,17 +61,7 @@ final class AllureFixtureRunner {
                         "junit.jupiter.extensions.autodetection.enabled", "true")
                 .build();
 
-        List<CaseResult> results = new CopyOnWriteArrayList<>();
-        CaseResultListener listener = results::add;
-        CaseResults.addListener(listener);
-        try {
-            Launcher launcher = LauncherFactory.create();
-            SummaryGeneratingListener summaryListener = new SummaryGeneratingListener();
-            launcher.execute(request, summaryListener);
-            return new Run(summaryListener.getSummary(), List.copyOf(results), null);
-        } finally {
-            CaseResults.removeListener(listener);
-        }
+        return toRun(E2eExecution.run(LauncherFactory.create(), request), null);
     }
 
     static Run runMethod(Path resultsDir, Class<?> clazz, String methodName) {
@@ -100,16 +80,10 @@ final class AllureFixtureRunner {
         E2eAllure.useResultsDirectory(resultsDir);
         E2eAllure.install();
 
-        List<CaseResult> results = new CopyOnWriteArrayList<>();
-        CaseResultListener listener = results::add;
-        CaseResults.addListener(listener);
-        try {
-            Launcher launcher = LauncherFactory.create();
-            SummaryGeneratingListener summaryListener = new SummaryGeneratingListener();
-            launcher.execute(request, summaryListener);
-            return new Run(summaryListener.getSummary(), List.copyOf(results), resultsDir);
-        } finally {
-            CaseResults.removeListener(listener);
-        }
+        return toRun(E2eExecution.run(LauncherFactory.create(), request), resultsDir);
+    }
+
+    private static Run toRun(E2eExecution.Run execution, Path resultsDir) {
+        return new Run(execution.summary(), execution.results(), resultsDir);
     }
 }

@@ -183,6 +183,7 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
                             ? annotation.id().trim() : method.getName());
             CaseResult result = new CaseResult(caseId, resolveParamKey(context),
                     context.getDisplayName(), context.getUniqueId(),
+                    Attempts.current(),
                     CaseResult.Outcome.SKIPPED, null, null, null, List.of(),
                     Instant.now(), Instant.now());
             CaseResults.notify(result);
@@ -274,7 +275,8 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
                     ? ErrorClassifier.classify(primary)
                     : null;
             CaseResult result = new CaseResult(execution.caseId, execution.paramKey,
-                    execution.displayName, execution.uniqueId, outcome, kind,
+                    execution.displayName, execution.uniqueId, Attempts.current(),
+                    outcome, kind,
                     phase, primary, diagnostics, execution.startedAt, Instant.now());
             CaseResults.notify(result);
         } catch (Throwable ignored) {

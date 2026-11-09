@@ -1,6 +1,7 @@
 package dev.e2e.allure;
 
 import dev.e2e.core.config.E2eConfig;
+import dev.e2e.core.secret.Secrets;
 import dev.e2e.junit.CaseResult;
 import dev.e2e.junit.CaseResultListener;
 import io.qameta.allure.Allure;
@@ -76,12 +77,22 @@ final class AllureCaseReporter implements CaseResultListener {
             if (result.paramKey() != null && !result.paramKey().isBlank()) {
                 addParameter(tr, "case.param", result.paramKey());
             }
+            // Rerun ordinal: attempts of one logical case stay distinguishable
+            // while sharing case.id/case.param/historyId (A15).
+            addParameter(tr, "case.attempt", String.valueOf(result.attempt()));
             addLabel(tr, "case.id", result.caseId());
             if (result.paramKey() != null && !result.paramKey().isBlank()) {
                 addLabel(tr, "case.param", result.paramKey());
             }
+            addLabel(tr, "case.attempt", String.valueOf(result.attempt()));
+            // Execution provenance preserved through report merges (A14):
+            // which node produced this shard and which run UUID it belongs to.
+            addLabel(tr, "e2e.node", E2eAllure.nodeName());
+            addLabel(tr, "e2e.shard", E2eAllure.RUN_ID);
             // Stable logical identity across runs: case id + param key plus
             // the dimensions that change result meaning (target, browser).
+            // Deliberately excludes the attempt number — Allure groups
+            // same-historyId results as retries of one logical test.
             String historyId = result.displayId()
                     + "@" + config.runTarget() + "/" + config.browser().name()
                             .toLowerCase(java.util.Locale.ROOT);
@@ -94,9 +105,12 @@ final class AllureCaseReporter implements CaseResultListener {
         for (int i = 0; i < diagnostics.size(); i++) {
             Throwable d = diagnostics.get(i);
             String name = "diagnostic-" + (i + 1) + ".txt";
-            byte[] body = ("phase=" + result.phase() + "\n" + d
-                    + "\n\n" + stackTrace(d)).getBytes(StandardCharsets.UTF_8);
-            lifecycle.addAttachment(name, "text/plain", "txt", body);
+            // Mask before serialization: stack traces and messages can embed
+            // credentials (A16).
+            String body = "phase=" + result.phase() + "\n" + d
+                    + "\n\n" + stackTrace(d);
+            byte[] bytes = Secrets.mask(body).getBytes(StandardCharsets.UTF_8);
+            lifecycle.addAttachment(name, "text/plain", "txt", bytes);
         }
     }
 

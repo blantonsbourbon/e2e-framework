@@ -41,7 +41,9 @@ public record E2eConfig(
         String allureResultsDirectory,
         AttachmentPolicy attachmentPolicy,
         boolean webTrace,
-        boolean webVideo) {
+        boolean webVideo,
+        boolean allowEmptySelection,
+        boolean sensitiveScreenshots) {
 
     public E2eConfig {
         appArgs = appArgs == null ? List.of() : List.copyOf(appArgs);
@@ -75,7 +77,9 @@ public record E2eConfig(
                 "build/allure-results",     // results.allure-directory
                 AttachmentPolicy.ON_FAILURE, // attachments.policy
                 false,                      // web.trace
-                false                       // web.video
+                false,                      // web.video
+                false,                      // execution.allow-empty
+                true                        // attachments.sensitive-screenshots
         );
     }
 
@@ -92,7 +96,8 @@ public record E2eConfig(
                 desktopSessionLockTimeout, desktopSessionLockDir, actionTimeout,
                 assertionTimeout, caseTimeout, cleanupTimeout, maxConcurrency,
                 maxReruns, resultsDirectory, allureResultsDirectory,
-                attachmentPolicy, webTrace, webVideo);
+                attachmentPolicy, webTrace, webVideo, allowEmptySelection,
+                sensitiveScreenshots);
     }
 
     /**

@@ -109,7 +109,11 @@ public final class ConfigResolver {
                 resolveEnum(ConfigKeys.ATTACHMENTS_POLICY, AttachmentPolicy.class,
                         defaults.attachmentPolicy(), effective),
                 resolveBoolean(ConfigKeys.WEB_TRACE, defaults.webTrace(), effective),
-                resolveBoolean(ConfigKeys.WEB_VIDEO, defaults.webVideo(), effective));
+                resolveBoolean(ConfigKeys.WEB_VIDEO, defaults.webVideo(), effective),
+                resolveBoolean(ConfigKeys.EXECUTION_ALLOW_EMPTY,
+                        defaults.allowEmptySelection(), effective),
+                resolveBoolean(ConfigKeys.ATTACHMENTS_SENSITIVE_SCREENSHOTS,
+                        defaults.sensitiveScreenshots(), effective));
 
         config.validate();
         return config;
@@ -294,7 +298,9 @@ public final class ConfigResolver {
             ConfigKeys.DESKTOP_SESSION_LOCK_DIR, ConfigKeys.TIMEOUTS_ACTION,
             ConfigKeys.TIMEOUTS_ASSERTION, ConfigKeys.TIMEOUTS_CASE,
             ConfigKeys.TIMEOUTS_CLEANUP, ConfigKeys.EXECUTION_CONCURRENCY,
-            ConfigKeys.EXECUTION_MAX_RERUNS, ConfigKeys.RESULTS_DIRECTORY,
+            ConfigKeys.EXECUTION_MAX_RERUNS, ConfigKeys.EXECUTION_ALLOW_EMPTY,
+            ConfigKeys.RESULTS_DIRECTORY,
             ConfigKeys.RESULTS_ALLURE_DIRECTORY, ConfigKeys.ATTACHMENTS_POLICY,
+            ConfigKeys.ATTACHMENTS_SENSITIVE_SCREENSHOTS,
             ConfigKeys.WEB_TRACE, ConfigKeys.WEB_VIDEO);
 }
