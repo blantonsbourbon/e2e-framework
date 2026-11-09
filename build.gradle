@@ -29,6 +29,7 @@ subprojects {
     }
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
+        testLogging.exceptionFormat = 'full'
         // Outer launcher tests select nested fixtures, including intentional failures.
         exclude '**/*$*'
         systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }

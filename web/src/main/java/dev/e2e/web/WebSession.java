@@ -103,8 +103,11 @@ public final class WebSession implements CaseLifecycle {
     }
     private void observe(Page opened) {
         scope.checkOwner();
-        Video video = opened.video();
-        if (video != null) videos.add(video);
+        // A non-null Playwright Video does not prove recording was enabled for this context.
+        if (videoRecordingDirectory != null) {
+            Video video = opened.video();
+            if (video != null) videos.add(video);
+        }
     }
     private String source(Page opened) {
         scope.checkOwner();

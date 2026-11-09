@@ -60,6 +60,7 @@ class WebReportTest {
         Path results = execute(NoEvidence.class, "no-evidence", 0, 1);
         var result = caseWith(readResults(results), "WEB-NO-EVIDENCE");
         assertEquals("failed", result.path("status").asText());
+        assertEquals("intentional private fixture failure", result.path("statusDetails").path("message").asText());
         assertTrue(result.path("attachments").isEmpty());
         assertFalse(Files.exists(results.resolve("web-artifacts")), "Disabled evidence must not leave sensitive raw media in archived results");
     }
@@ -95,6 +96,8 @@ class WebReportTest {
     void sensitiveMediaSwitchesPreventRawVideoAndTraceRecording() throws Exception {
         Path results = execute(NoSensitiveMedia.class, "no-sensitive-media", 0, 1);
         var result = caseWith(readResults(results), "WEB-NO-SENSITIVE-MEDIA");
+        assertEquals("failed", result.path("status").asText());
+        assertEquals("intentional media-disabled failure", result.path("statusDetails").path("message").asText());
         assertTrue(result.path("attachments").isEmpty());
         assertFalse(Files.exists(results.resolve("web-artifacts")));
     }
