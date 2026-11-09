@@ -130,9 +130,9 @@ jobs:
           & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" `
             /nologo /target:winexe /platform:anycpu /codepage:65001 `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-            "/win32manifest:$env:GITHUB_WORKSPACE/fixtures/e2e-desktop-fixture/app.manifest" `
-            "/out:$env:GITHUB_WORKSPACE/artifacts/winforms-fixture/E2eDesktopFixture.exe" `
-            fixtures/e2e-desktop-fixture/Program.cs
+            "/win32manifest:$env:GITHUB_WORKSPACE\fixtures\e2e-desktop-fixture\app.manifest" `
+            "/out:$env:GITHUB_WORKSPACE\artifacts\winforms-fixture\E2eDesktopFixture.exe" `
+            "$env:GITHUB_WORKSPACE\fixtures\e2e-desktop-fixture\Program.cs"
           exit $LASTEXITCODE
       - name: Archive additional WinForms fixture
         uses: actions/upload-artifact@v7.0.2
