@@ -241,6 +241,7 @@ class DesktopSessionLockTest {
                 Duration.ofSeconds(10), lockDir().toString(),
                 Duration.ofSeconds(5), d.assertionTimeout(), d.caseTimeout(),
                 d.cleanupTimeout(), d.maxConcurrency(), d.maxReruns(),
-                d.resultsDirectory(), d.allureResultsDirectory(), d.attachmentPolicy());
+                d.resultsDirectory(), d.allureResultsDirectory(), d.attachmentPolicy(),
+                d.webTrace(), d.webVideo());
     }
 }

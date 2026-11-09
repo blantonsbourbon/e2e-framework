@@ -70,6 +70,8 @@ public final class CaseOverrides {
         public Builder resultsDirectory(String v) { return put(ConfigKeys.RESULTS_DIRECTORY, v); }
         public Builder allureResultsDirectory(String v) { return put(ConfigKeys.RESULTS_ALLURE_DIRECTORY, v); }
         public Builder attachmentPolicy(AttachmentPolicy v) { return put(ConfigKeys.ATTACHMENTS_POLICY, v); }
+        public Builder webTrace(boolean v) { return put(ConfigKeys.WEB_TRACE, v); }
+        public Builder webVideo(boolean v) { return put(ConfigKeys.WEB_VIDEO, v); }
 
         private Builder put(String key, String value) {
             if (value != null) {

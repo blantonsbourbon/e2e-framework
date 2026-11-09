@@ -5,12 +5,16 @@ import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
+import com.microsoft.playwright.Tracing;
+import com.microsoft.playwright.options.RecordVideoSize;
+import dev.e2e.core.config.BrowserName;
 import dev.e2e.core.config.E2eConfig;
 import dev.e2e.core.config.RunMode;
 import dev.e2e.core.error.E2eError;
 import dev.e2e.core.scope.CaseScope;
 import dev.e2e.junit.SessionFactory;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
@@ -34,7 +38,18 @@ import java.nio.file.Path;
  *       directory (must contain {@code package/cli.js}); mapped to Playwright's
  *       {@code playwright.cli.dir} before driver creation</li>
  *   <li>{@code timeouts.action} — applied as the context default timeout</li>
+ *   <li>{@code web.trace} — start Playwright tracing on the context; the
+ *       resulting {@code trace.zip} is attached as case evidence when the
+ *       session closes (downloadable attachment, not embedded playback)</li>
+ *   <li>{@code web.video} — record a WebM video of the context; attached as
+ *       {@code video.webm} evidence after the context closes</li>
  * </ul>
+ *
+ * <p>Engine override: the {@link #WebSessionFactory(Path, BrowserName)}
+ * constructor pins a concrete engine for every session this factory creates —
+ * used by browser-matrix cases that loop one business smoke over several
+ * engines inside a single frozen case config. The override only affects the
+ * launched browser; all other config values come from the case snapshot.
  *
  * <p>Storage state: pass a Playwright storage-state JSON file (cookies +
  * localStorage origins, as produced by {@code BrowserContext.storageState()})
@@ -48,6 +63,7 @@ import java.nio.file.Path;
 public final class WebSessionFactory implements SessionFactory {
 
     private final Path storageStatePath;
+    private final BrowserName engineOverride;
 
     /** Factory with no storage state; browser/mode/driver come from config. */
     public WebSessionFactory() {
@@ -62,7 +78,33 @@ public final class WebSessionFactory implements SessionFactory {
      *                         {@code null} for a clean context
      */
     public WebSessionFactory(Path storageStatePath) {
+        this(storageStatePath, null);
+    }
+
+    /**
+     * Factory with an explicit engine override (browser-matrix use).
+     *
+     * @param engineOverride engine to launch regardless of
+     *                       {@code browser.name} in the case config, or
+     *                       {@code null} to follow config
+     */
+    public WebSessionFactory(BrowserName engineOverride) {
+        this(null, engineOverride);
+    }
+
+    /**
+     * Factory combining a read-only storage-state file with an optional
+     * engine override.
+     *
+     * @param storageStatePath Playwright storage-state JSON file, or
+     *                         {@code null} for a clean context
+     * @param engineOverride   engine to launch regardless of
+     *                         {@code browser.name} in the case config, or
+     *                         {@code null} to follow config
+     */
+    public WebSessionFactory(Path storageStatePath, BrowserName engineOverride) {
         this.storageStatePath = storageStatePath;
+        this.engineOverride = engineOverride;
     }
 
     /** The configured storage-state path, or {@code null}. */
@@ -70,10 +112,17 @@ public final class WebSessionFactory implements SessionFactory {
         return storageStatePath;
     }
 
+    /** The pinned engine override, or {@code null} when following config. */
+    public BrowserName engineOverride() {
+        return engineOverride;
+    }
+
     @Override
     public AutoCloseable create(CaseScope scope) throws Exception {
         E2eConfig config = scope.config();
-        applyDriverPath(config);
+        E2eConfig effective = engineOverride == null
+                ? config : config.withBrowser(engineOverride);
+        applyDriverPath(effective);
         if (storageStatePath != null) {
             WebErrors.checkStorageState(storageStatePath);
         }
@@ -85,26 +134,43 @@ public final class WebSessionFactory implements SessionFactory {
             if (e instanceof E2eError) {
                 throw e;
             }
-            throw WebErrors.runtime("playwright-create", e, config);
+            throw WebErrors.runtime("playwright-create", e, effective);
         }
 
         Browser browser = null;
         BrowserContext context = null;
+        Path workDir = null;
         try {
-            browser = launch(playwright, config);
-            context = newContext(browser, config);
-            long timeoutMillis = config.actionTimeout().toMillis();
+            browser = launch(playwright, effective);
+            if (effective.webTrace() || effective.webVideo()) {
+                workDir = Files.createTempDirectory("e2e-web-session-");
+            }
+            context = newContext(browser, effective, workDir);
+            long timeoutMillis = effective.actionTimeout().toMillis();
             context.setDefaultTimeout(timeoutMillis);
             context.setDefaultNavigationTimeout(timeoutMillis);
+            if (effective.webTrace()) {
+                context.tracing().start(new Tracing.StartOptions()
+                        .setScreenshots(true)
+                        .setSnapshots(true)
+                        .setSources(true));
+            }
             Page page = context.newPage();
-            WebSession session = new WebSession(playwright, browser, context, page);
+            WebSession session = new WebSession(playwright, browser, context,
+                    page, scope, effective.webTrace(), effective.webVideo(),
+                    workDir);
             attachDiagnostics(page, session);
             return session;
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | java.io.IOException e) {
             closeQuietly(context);
             closeQuietly(browser);
             closeQuietly(playwright);
-            throw e;
+            deleteQuietly(workDir);
+            if (e instanceof E2eError) {
+                throw e;
+            }
+            throw WebErrors.runtime("session-create", e instanceof RuntimeException re
+                    ? re : new IllegalStateException(e), effective);
         }
     }
 
@@ -149,10 +215,15 @@ public final class WebSessionFactory implements SessionFactory {
         }
     }
 
-    private BrowserContext newContext(Browser browser, E2eConfig config) {
+    private BrowserContext newContext(Browser browser, E2eConfig config,
+                                      Path workDir) {
         Browser.NewContextOptions options = new Browser.NewContextOptions();
         if (storageStatePath != null) {
             options.setStorageStatePath(storageStatePath);
+        }
+        if (config.webVideo() && workDir != null) {
+            options.setRecordVideoDir(workDir)
+                    .setRecordVideoSize(new RecordVideoSize(1280, 720));
         }
         try {
             return browser.newContext(options);
@@ -185,6 +256,23 @@ public final class WebSessionFactory implements SessionFactory {
             closeable.close();
         } catch (Throwable ignored) {
             // Best-effort cleanup on a failed create; the original error wins.
+        }
+    }
+
+    private static void deleteQuietly(Path dir) {
+        if (dir == null) {
+            return;
+        }
+        try (var stream = Files.walk(dir)) {
+            stream.sorted(java.util.Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (java.io.IOException ignored) {
+                        }
+                    });
+        } catch (java.io.IOException ignored) {
+            // Best-effort temp cleanup.
         }
     }
 }

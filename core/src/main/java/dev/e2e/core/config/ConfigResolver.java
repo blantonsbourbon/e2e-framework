@@ -107,7 +107,9 @@ public final class ConfigResolver {
                 resolveString(ConfigKeys.RESULTS_DIRECTORY, defaults.resultsDirectory(), effective),
                 resolveString(ConfigKeys.RESULTS_ALLURE_DIRECTORY, defaults.allureResultsDirectory(), effective),
                 resolveEnum(ConfigKeys.ATTACHMENTS_POLICY, AttachmentPolicy.class,
-                        defaults.attachmentPolicy(), effective));
+                        defaults.attachmentPolicy(), effective),
+                resolveBoolean(ConfigKeys.WEB_TRACE, defaults.webTrace(), effective),
+                resolveBoolean(ConfigKeys.WEB_VIDEO, defaults.webVideo(), effective));
 
         config.validate();
         return config;
@@ -293,5 +295,6 @@ public final class ConfigResolver {
             ConfigKeys.TIMEOUTS_ASSERTION, ConfigKeys.TIMEOUTS_CASE,
             ConfigKeys.TIMEOUTS_CLEANUP, ConfigKeys.EXECUTION_CONCURRENCY,
             ConfigKeys.EXECUTION_MAX_RERUNS, ConfigKeys.RESULTS_DIRECTORY,
-            ConfigKeys.RESULTS_ALLURE_DIRECTORY, ConfigKeys.ATTACHMENTS_POLICY);
+            ConfigKeys.RESULTS_ALLURE_DIRECTORY, ConfigKeys.ATTACHMENTS_POLICY,
+            ConfigKeys.WEB_TRACE, ConfigKeys.WEB_VIDEO);
 }

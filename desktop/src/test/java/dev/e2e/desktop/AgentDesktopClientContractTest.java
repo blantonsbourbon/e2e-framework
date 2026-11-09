@@ -324,7 +324,8 @@ class AgentDesktopClientContractTest {
                 d.desktopSessionLockTimeout(), d.desktopSessionLockDir(), callTimeout,
                 d.assertionTimeout(), d.caseTimeout(), d.cleanupTimeout(),
                 d.maxConcurrency(), d.maxReruns(), d.resultsDirectory(),
-                d.allureResultsDirectory(), d.attachmentPolicy());
+                d.allureResultsDirectory(), d.attachmentPolicy(),
+                d.webTrace(), d.webVideo());
     }
 
     private static void assertElapsed(long startNanos) {

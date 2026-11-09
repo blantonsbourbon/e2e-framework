@@ -39,7 +39,9 @@ public record E2eConfig(
         int maxReruns,
         String resultsDirectory,
         String allureResultsDirectory,
-        AttachmentPolicy attachmentPolicy) {
+        AttachmentPolicy attachmentPolicy,
+        boolean webTrace,
+        boolean webVideo) {
 
     public E2eConfig {
         appArgs = appArgs == null ? List.of() : List.copyOf(appArgs);
@@ -71,8 +73,26 @@ public record E2eConfig(
                 0,                          // execution.max-reruns
                 "build/reports/e2e",        // results.directory
                 "build/allure-results",     // results.allure-directory
-                AttachmentPolicy.ON_FAILURE // attachments.policy
+                AttachmentPolicy.ON_FAILURE, // attachments.policy
+                false,                      // web.trace
+                false                       // web.video
         );
+    }
+
+    /**
+     * Returns a copy of this snapshot with only {@code browser.name} replaced.
+     * Used by session factories that pin a concrete engine for one case
+     * (e.g. a browser-matrix parameter) without touching the frozen case
+     * configuration.
+     */
+    public E2eConfig withBrowser(BrowserName browser) {
+        return new E2eConfig(runTarget, baseUrl, browser, mode, appPath, appArgs,
+                attachToExisting, windowTitle, windowAppName, playwrightDriverPath,
+                agentDesktopPath, agentDesktopStateDir, desktopForegroundInput,
+                desktopSessionLockTimeout, desktopSessionLockDir, actionTimeout,
+                assertionTimeout, caseTimeout, cleanupTimeout, maxConcurrency,
+                maxReruns, resultsDirectory, allureResultsDirectory,
+                attachmentPolicy, webTrace, webVideo);
     }
 
     /**
