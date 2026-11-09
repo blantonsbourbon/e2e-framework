@@ -1,1 +1,18 @@
-dependencies { api project(':core') }
+dependencies {
+    api project(':core')
+    api libs.playwright
+    testImplementation project(':junit')
+    testImplementation libs.junit.platform.launcher
+}
+
+tasks.named('test') { useJUnitPlatform { excludeTags 'web-browser' } }
+tasks.register('browserAcceptance', Test) {
+    description = 'Runs real Playwright browser acceptance; requires installed browsers and OS dependencies.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'web-browser' }
+    shouldRunAfter tasks.named('test')
+    // Explicit selected browser/config may be supplied to the Gradle process with -De2e.*.
+    systemProperties System.properties.findAll { key, value -> key.toString().startsWith('e2e.') }
+}

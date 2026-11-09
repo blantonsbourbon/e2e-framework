@@ -1,1 +1,49 @@
-dependencies { api project(':core') }
+configurations {
+    allureCommandline {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+dependencies {
+    api project(':core')
+    api project(':junit')
+    api libs.allure.java.commons
+    runtimeOnly libs.allure.junit5
+    implementation libs.junit.platform.launcher
+    testImplementation libs.jackson.databind
+    allureCommandline "io.qameta.allure:allure-commandline:${libs.versions.allure.cli.get()}@zip"
+}
+
+// Resolve and unpack the pinned distribution; no shell, installed CLI or third-language bridge.
+def cliDirectory = layout.buildDirectory.dir('allure-cli')
+def unpackAllure = tasks.register('unpackAllure', Sync) {
+    from({ zipTree(configurations.allureCommandline.singleFile) })
+    into cliDirectory
+}
+
+tasks.register('allureReport', JavaExec) {
+    group = 'verification'
+    description = 'Generate HTML from all isolated Allure shards, even after a failed test task.'
+    dependsOn unpackAllure
+    mainClass = 'io.qameta.allure.CommandLine'
+    classpath = files(provider {
+        fileTree(cliDirectory.get().asFile).matching { include '**/lib/*.jar' }.files + new File(cliDirectory.get().asFile, "allure-${libs.versions.allure.cli.get()}/lib/config")
+    })
+    inputs.dir(provider { rootProject.file(providers.gradleProperty('allureResults').getOrElse('build/allure-results')) }).optional()
+    outputs.dir(layout.buildDirectory.dir('allure-report'))
+    doFirst {
+        def cliHome = new File(cliDirectory.get().asFile, "allure-${libs.versions.allure.cli.get()}")
+        environment 'APP_HOME', cliHome.absolutePath
+        def resultsRoot = rootProject.file(providers.gradleProperty('allureResults').getOrElse('build/allure-results'))
+        def shards = fileTree(resultsRoot).matching { include '**/*-result.json' }.files.collect { it.parentFile }.unique().sort()
+        if (shards.empty) throw new GradleException("No Allure results under ${resultsRoot}")
+        args = ['generate', '--clean', '--output', layout.buildDirectory.dir('allure-report').get().asFile.absolutePath] + shards.collect { it.absolutePath }
+    }
+}
+
+tasks.named('test') {
+    dependsOn unpackAllure
+    systemProperty 'e2e.allure.cli.home', cliDirectory.map { new File(it.asFile, "allure-${libs.versions.allure.cli.get()}").absolutePath }.get()
+}

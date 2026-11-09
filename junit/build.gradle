@@ -2,3 +2,8 @@ dependencies {
     api project(':core')
     api libs.junit.jupiter.api
 }
+
+// Launcher-based acceptance tests compile against the public JUnit execution entrypoint.
+dependencies {
+    testImplementation libs.junit.platform.launcher
+}

@@ -16,6 +16,7 @@ public final class CaseScope {
     private final Thread owner = Thread.currentThread();
     private final Map<Class<?>,Object> services = new HashMap<>();
     private final List<ResourceRegistration> resources = new ArrayList<>();
+    private final List<CaseLifecycle> lifecycles = new ArrayList<>();
     private volatile boolean cancelled;
     private TimeoutBudget cleanupBudget;
 
@@ -77,6 +78,13 @@ public final class CaseScope {
         if (cleanupBudget != null) throw new DriverOperationException("Cannot register resources during cleanup");
         resources.add(Objects.requireNonNull(resource));
     }
+    /** Register before risky initialization so partial startup failures can still produce evidence. */
+    public void registerLifecycle(CaseLifecycle lifecycle) {
+        checkOwner();
+        if (cleanupBudget != null) throw new DriverOperationException("Cannot register lifecycle during cleanup");
+        lifecycles.add(Objects.requireNonNull(lifecycle));
+    }
+    public List<CaseLifecycle> lifecycles() { checkOwner(); return List.copyOf(lifecycles); }
     /** Registration order; lifecycle adapters clean up in reverse order. */
     public List<ResourceRegistration> resources() { checkOwner(); return List.copyOf(resources); }
 }

@@ -1,0 +1,154 @@
+package dev.e2e.junit;
+
+import dev.e2e.core.*;
+import org.junit.jupiter.api.extension.*;
+import org.opentest4j.TestAbortedException;
+import java.util.*;
+
+/** JUnit entrypoint for case-local context, lifecycle and optional adapter discovery. */
+public final class E2eExtension implements BeforeEachCallback, AfterEachCallback, ParameterResolver,
+        TestExecutionExceptionHandler, LifecycleMethodExecutionExceptionHandler {
+    private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(E2eExtension.class);
+    private final Map<String,?> overrides;
+    private final Map<String,?> environmentConfig;
+    private final List<CaseListener> listeners;
+    private final List<SessionProvider<?>> providers;
+    public E2eExtension() { this(new Builder()); }
+    private E2eExtension(Builder builder) {
+        overrides = Collections.unmodifiableMap(new LinkedHashMap<>(builder.overrides));
+        environmentConfig = Collections.unmodifiableMap(new LinkedHashMap<>(builder.environmentConfig));
+        var found = new ArrayList<CaseListener>();
+        ServiceLoader.load(CaseListener.class).forEach(found::add);
+        found.addAll(builder.listeners);
+        listeners = List.copyOf(found);
+        var sessionProviders = new ArrayList<SessionProvider<?>>();
+        ServiceLoader.load(SessionProvider.class).forEach(sessionProviders::add);
+        providers = List.copyOf(sessionProviders);
+    }
+    public static Builder builder() { return new Builder(); }
+    public static final class Builder {
+        private Map<String,?> overrides = Map.of();
+        private Map<String,?> environmentConfig = Map.of();
+        private final List<CaseListener> listeners = new ArrayList<>();
+        public Builder overrides(Map<String,?> values) { overrides = values; return this; }
+        public Builder environmentConfig(Map<String,?> values) { environmentConfig = values; return this; }
+        public Builder listener(CaseListener listener) { listeners.add(Objects.requireNonNull(listener)); return this; }
+        public E2eExtension build() { return new E2eExtension(this); }
+    }
+    @Override public void beforeEach(ExtensionContext junit) throws Exception {
+        var state = new State();
+        junit.getStore(NAMESPACE).put(this, state);
+        var method = junit.getRequiredTestMethod();
+        var annotation = method.getAnnotation(CaseId.class);
+        state.caseId = annotation == null ? method.toGenericString() : annotation.value();
+        state.parameterKey = junit.getUniqueId().contains("test-template-invocation:") ? junit.getDisplayName() : "";
+        try {
+            var config = CaseConfig.resolve(overrides, environmentConfig);
+            state.context = new CaseContext(new CaseScope(state.caseId, state.parameterKey, 1, config), listeners, providers);
+            for (var listener : listeners) listener.initialized(state.context);
+            var target = config.get(ConfigKeys.RUN_TARGET);
+            if (target.usesDesktop() && providers.stream().noneMatch(provider -> provider.target() == RunTarget.DESKTOP))
+                throw new EnvironmentException("Desktop selected but no Desktop SessionProvider is installed");
+            for (var provider : providers) {
+                if (CaseContext.selected(provider, target)) provider.preflight(state.context.scope());
+            }
+        } catch (Exception | Error failure) {
+            state.record(failure, FailurePhase.INITIALIZATION);
+            throw failure;
+        }
+    }
+    @Override public boolean supportsParameter(ParameterContext parameter, ExtensionContext junit) {
+        return parameter.getParameter().getType() == CaseContext.class;
+    }
+    @Override public Object resolveParameter(ParameterContext parameter, ExtensionContext junit) {
+        var state = state(junit);
+        if (state == null || state.context == null) throw new ParameterResolutionException("CaseContext is available in test and per-test lifecycle methods only");
+        return state.context;
+    }
+    @Override public void handleTestExecutionException(ExtensionContext junit, Throwable failure) throws Throwable {
+        state(junit).record(failure, FailurePhase.BODY); throw failure;
+    }
+    @Override public void handleBeforeEachMethodExecutionException(ExtensionContext junit, Throwable failure) throws Throwable {
+        state(junit).record(failure, FailurePhase.INITIALIZATION); throw failure;
+    }
+    @Override public void handleAfterEachMethodExecutionException(ExtensionContext junit, Throwable failure) throws Throwable {
+        var diagnostic = new ResourceCleanupException("User teardown failed", failure);
+        state(junit).record(diagnostic, FailurePhase.CLEANUP);
+        throw diagnostic;
+    }
+    @Override public void afterEach(ExtensionContext junit) throws Exception {
+        var state = state(junit);
+        if (state == null) return;
+        junit.getExecutionException().ifPresent(failure -> state.record(failure, FailurePhase.BODY));
+        var context = state.context;
+        boolean hadFailure = state.failure != null;
+        boolean interrupted = Thread.interrupted();
+        if (context != null) {
+            var scope = context.scope();
+            if (interrupted) scope.cancel();
+            if (state.failure == null) {
+                try { scope.checkActive(); }
+                catch (Exception failure) { state.record(failure, FailurePhase.BODY); }
+            }
+            var budget = scope.beginCleanup();
+            var lifecycles = scope.lifecycles();
+            for (var lifecycle : lifecycles) {
+                try {
+                    budget.requireRemaining("failure evidence");
+                    lifecycle.beforeCleanup(scope, state.failure, budget, context::evidence);
+                    budget.requireRemaining("failure evidence");
+                } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
+            }
+            var resources = scope.resources();
+            for (int index = resources.size() - 1; index >= 0; index--) {
+                var resource = resources.get(index);
+                try {
+                    budget.requireRemaining("cleanup " + resource.name());
+                    resource.cleanup().cleanup(budget);
+                    budget.requireRemaining("cleanup " + resource.name());
+                } catch (Exception | Error failure) {
+                    var diagnostic = new ResourceCleanupException("Cannot clean up " + resource.name(), failure);
+                    state.record(diagnostic, FailurePhase.CLEANUP);
+                }
+            }
+            for (var lifecycle : lifecycles) {
+                try {
+                    budget.requireRemaining("after-cleanup evidence");
+                    lifecycle.afterCleanup(scope, budget, context::evidence);
+                    budget.requireRemaining("after-cleanup evidence");
+                } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
+            }
+        }
+        var result = new CaseResult(state.caseId, state.parameterKey, 1,
+            context == null ? UUID.randomUUID() : context.scope().executionId(),
+            context == null ? null : context.config(), status(state.failure), state.phase, state.failure);
+        for (var listener : listeners) {
+            try { listener.completed(result); }
+            catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Result completion failed", diagnostic), FailurePhase.CLEANUP); }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        if (!hadFailure && state.failure != null) {
+            if (state.failure instanceof RuntimeException failure) throw failure;
+            if (state.failure instanceof Error failure) throw failure;
+            throw new ResourceCleanupException("Case cleanup failed", state.failure);
+        }
+    }
+    private State state(ExtensionContext junit) { return junit.getStore(NAMESPACE).get(this, State.class); }
+    private static CaseStatus status(Throwable failure) {
+        if (failure == null) return CaseStatus.PASSED;
+        if (failure instanceof TestAbortedException) return CaseStatus.SKIPPED;
+        if (failure instanceof AssertionError) return CaseStatus.FAILED;
+        return CaseStatus.BROKEN;
+    }
+    private static final class State {
+        String caseId;
+        String parameterKey;
+        CaseContext context;
+        Throwable failure;
+        FailurePhase phase;
+        void record(Throwable thrown, FailurePhase at) {
+            if (failure == null) { failure = thrown; phase = at; }
+            else if (failure != thrown) failure.addSuppressed(thrown);
+        }
+    }
+}
