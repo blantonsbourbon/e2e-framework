@@ -320,7 +320,8 @@ class AgentDesktopClientContractTest {
         return new E2eConfig(d.runTarget(), d.baseUrl(), d.browser(), d.mode(),
                 d.appPath(), d.appArgs(), d.attachToExisting(), d.windowTitle(),
                 d.windowAppName(), d.playwrightDriverPath(), agentDesktopPath,
-                d.agentDesktopStateDir(), d.desktopForegroundInput(), callTimeout,
+                d.agentDesktopStateDir(), d.desktopForegroundInput(),
+                d.desktopSessionLockTimeout(), d.desktopSessionLockDir(), callTimeout,
                 d.assertionTimeout(), d.caseTimeout(), d.cleanupTimeout(),
                 d.maxConcurrency(), d.maxReruns(), d.resultsDirectory(),
                 d.allureResultsDirectory(), d.attachmentPolicy());

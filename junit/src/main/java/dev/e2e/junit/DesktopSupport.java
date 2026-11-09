@@ -28,6 +28,7 @@ public final class DesktopSupport {
     private static final Probe DEFAULT = DesktopSupport::checkOs;
 
     private static volatile Probe probe = DEFAULT;
+    private static volatile boolean serviceLoaded;
 
     private DesktopSupport() {
     }
@@ -48,15 +49,48 @@ public final class DesktopSupport {
             throw new IllegalArgumentException("probe must not be null");
         }
         probe = newProbe;
+        serviceLoaded = true;
     }
 
     /** Restores the default OS-based probe; intended for test isolation. */
     public static void reset() {
         probe = DEFAULT;
+        serviceLoaded = true;
     }
 
     /** Runs the installed probe; package-private entry for the extension. */
     static void check(E2eConfig config) {
-        probe.check(config);
+        Probe current = probe;
+        if (current == DEFAULT && !serviceLoaded) {
+            current = loadServiceProvider();
+        }
+        current.check(config);
+    }
+
+    /**
+     * Discovers a real probe via {@link java.util.ServiceLoader} — the
+     * desktop module registers {@code DesktopPreflight} under
+     * {@code META-INF/services/dev.e2e.junit.DesktopSupport$Probe}. Falls
+     * back to the built-in OS check when no provider is on the classpath.
+     */
+    private static Probe loadServiceProvider() {
+        synchronized (DesktopSupport.class) {
+            if (serviceLoaded) {
+                return probe;
+            }
+            serviceLoaded = true;
+            try {
+                java.util.ServiceLoader<Probe> loader =
+                        java.util.ServiceLoader.load(Probe.class);
+                for (Probe provider : loader) {
+                    probe = provider;
+                    return provider;
+                }
+            } catch (Throwable ignored) {
+                // A broken provider must not take down the gate; the OS
+                // default still applies.
+            }
+            return DEFAULT;
+        }
     }
 }

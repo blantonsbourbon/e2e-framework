@@ -1,3 +1,42 @@
 dependencies {
     api project(':core')
+    api project(':junit')
+    // Official Allure JUnit integration: allure-junit5 brings the Jupiter
+    // extension (report entries) and allure-junit-platform brings the
+    // TestExecutionListener that drives AllureLifecycle and writes the
+    // standard *-result.json / *-container.json files.
+    api libs.allure.junit5
+    // E2eAllureTestExecutionListener implements the platform listener SPI.
+    api libs.junit.platform.launcher
+
+    testImplementation libs.junit.platform.launcher
+}
+
+// Pinned Allure commandline distribution used to generate the HTML report in
+// tests (and by consumers' CI). Resolved as a zip from Maven Central.
+configurations {
+    allureCli
+}
+
+dependencies {
+    allureCli "io.qameta.allure:allure-commandline:${libs.versions.allure.commandline.get()}@zip"
+}
+
+def allureCliHome = layout.buildDirectory.dir('allure-cli')
+
+tasks.register('prepareAllureCli', Copy) {
+    from(zipTree(configurations.allureCli.singleFile)) {
+        exclude '*/.DS_Store'
+    }
+    into(allureCliHome)
+}
+
+tasks.named('test') {
+    dependsOn 'prepareAllureCli'
+    systemProperty 'e2e.allure.cli.home', allureCliHome.get().asFile.absolutePath
+    // Fixture classes contain intentionally failing/skipped cases; they are
+    // executed through the JUnit Platform by the module's own tests.
+    filter {
+        excludeTestsMatching 'dev.e2e.allure.fixtures.*'
+    }
 }

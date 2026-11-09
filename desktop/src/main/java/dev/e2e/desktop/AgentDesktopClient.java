@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Process-layer client for the agent-desktop CLI.
@@ -40,6 +41,19 @@ import java.util.Map;
 public final class AgentDesktopClient implements AutoCloseable {
 
     private static final int STDERR_TAIL_CHARS = 500;
+
+    /**
+     * Commands that synthesize raw keyboard/mouse input rather than using
+     * semantic UIA patterns. They are rejected before any process is spawned
+     * unless {@link AgentDesktopConfig#foregroundInput()} is enabled (which
+     * {@code desktop.foreground-input} maps to, together with the
+     * {@code --headed} prefix). Semantic operations — {@code click} via the
+     * UIA invoke pattern, {@code set-value}, {@code check}, window ops — are
+     * never gated.
+     */
+    private static final Set<String> FOREGROUND_COMMANDS = Set.of(
+            "type", "double-click", "triple-click", "right-click",
+            "press", "key", "key-down", "key-up", "mouse-click", "mouse-move");
 
     private final AgentDesktopConfig config;
     private final CliProcessRunner runner;
@@ -89,6 +103,7 @@ public final class AgentDesktopClient implements AutoCloseable {
                 throw new IllegalArgumentException("arguments must not contain null");
             }
         }
+        requireForegroundInput(arguments.get(0));
 
         TimeoutBudget budget;
         try {
@@ -156,6 +171,11 @@ public final class AgentDesktopClient implements AutoCloseable {
         return new AgentDesktopVersion(
                 result.envelope().version(), binaryVersion,
                 Json.str(data, "os"), Json.str(data, "target"));
+    }
+
+    /** The immutable configuration this client was built with. */
+    public AgentDesktopConfig config() {
+        return config;
     }
 
     @Override
@@ -252,13 +272,22 @@ public final class AgentDesktopClient implements AutoCloseable {
                         "ok:true envelope with non-zero exit " + process.exitCode());
             }
             Object data = envelope.get("data");
-            if (!(data instanceof Map)) {
+            Map<String, Object> dataMap;
+            if (data instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) data;
+                dataMap = m;
+            } else if (data instanceof List) {
+                // Some commands (e.g. list-windows) return a bare JSON array as
+                // `data`. Normalize it so CommandResult.data() stays a map.
+                @SuppressWarnings("unchecked")
+                List<Object> items = (List<Object>) data;
+                dataMap = Map.of("items", items);
+            } else {
                 throw new DriverProtocolError(
                         "successful envelope is missing required 'data' result object",
                         null, "MISSING_RESULT", ctx);
             }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> dataMap = (Map<String, Object>) data;
             return new CommandResult(process, new Envelope(
                     protocolVersion, true, (String) commandField, dataMap, null));
         }
@@ -277,15 +306,38 @@ public final class AgentDesktopClient implements AutoCloseable {
                     null, "MISSING_ERROR", ctx);
         }
         CliError cliError = new CliError(errorCode, errorMessage,
-                Json.str(errorObj, "suggestion"), Json.obj(errorObj, "disposition"));
+                Json.str(errorObj, "suggestion"), Json.obj(errorObj, "disposition"),
+                Json.obj(errorObj, "details"), Json.obj(errorObj, "recovery"));
         Map<String, String> opCtx = withContext(ctx,
                 "stderrTail", stderrTail(process.stderr()),
-                "cliSuggestion", cliError.suggestion() == null ? "" : cliError.suggestion());
+                "cliSuggestion", cliError.suggestion() == null ? "" : cliError.suggestion(),
+                "cliDelivery", dispositionValue(cliError, "delivery"),
+                "cliRetry", dispositionValue(cliError, "retry"),
+                "cliDetailsKind", detailsKind(cliError),
+                "cliRecoveryStrategy", recoveryStrategy(cliError));
         throw new DriverOperationError(
                 "agent-desktop '" + commandName + "' failed ("
                         + errorCode + "): " + errorMessage
                         + (cliError.suggestion() == null ? "" : " — " + cliError.suggestion()),
                 errorCode, opCtx);
+    }
+
+    private static String dispositionValue(CliError error, String key) {
+        Map<String, Object> d = error.disposition();
+        Object v = d == null ? null : d.get(key);
+        return v instanceof String s ? s : "";
+    }
+
+    private static String detailsKind(CliError error) {
+        Map<String, Object> d = error.details();
+        Object v = d == null ? null : d.get("kind");
+        return v instanceof String s ? s : "";
+    }
+
+    private static String recoveryStrategy(CliError error) {
+        Map<String, Object> r = error.recovery();
+        Object v = r == null ? null : r.get("strategy");
+        return v instanceof String s ? s : "";
     }
 
     private DriverProtocolError inconsistent(String command, ProcessResult process,
@@ -296,6 +348,18 @@ public final class AgentDesktopClient implements AutoCloseable {
     }
 
     // ---------- helpers ----------
+
+    private void requireForegroundInput(String command) {
+        if (!FOREGROUND_COMMANDS.contains(command) || config.foregroundInput()) {
+            return;
+        }
+        throw new ConfigError(
+                "agent-desktop command '" + command + "' requires foreground "
+                        + "keyboard/mouse input, which is disabled; set "
+                        + "desktop.foreground-input=true (headed mode) to enable it",
+                "FOREGROUND_INPUT_DISABLED",
+                Map.of("command", command, "key", "desktop.foreground-input"));
+    }
 
     private void ensureOpen() {
         if (closed) {
@@ -313,6 +377,15 @@ public final class AgentDesktopClient implements AutoCloseable {
         if (Files.isDirectory(exe)) {
             throw new EnvironmentError(
                     "agent-desktop executable is a directory: " + exe,
+                    null, Map.of("path", exe.toString()));
+        }
+        // Files.isExecutable is unreliable on Windows (no exec bit); only
+        // enforce it where the filesystem distinguishes executability.
+        boolean windows = System.getProperty("os.name", "")
+                .toLowerCase(java.util.Locale.ROOT).contains("windows");
+        if (!windows && !Files.isExecutable(exe)) {
+            throw new EnvironmentError(
+                    "agent-desktop executable is not executable: " + exe,
                     null, Map.of("path", exe.toString()));
         }
         Path workDir = config.workingDirectory();

@@ -6,6 +6,7 @@ import dev.e2e.core.error.ConfigError;
 import dev.e2e.core.config.E2eConfig;
 import dev.e2e.core.error.ErrorKind;
 import dev.e2e.core.scope.CaseScope;
+import dev.e2e.core.session.DesktopSessionGuard;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -71,6 +72,15 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
     private static final String EXECUTION_KEY = "e2e.execution";
     private static final String DESKTOP_TAG = "desktop";
 
+    /**
+     * Cross-process desktop session guard, discovered via
+     * {@link java.util.ServiceLoader} (the desktop module registers the real
+     * file-lock mutex). {@code null} until first desktop case; a no-op when
+     * no provider is on the classpath.
+     */
+    private static volatile DesktopSessionGuard sessionGuard;
+    private static volatile boolean sessionGuardLoaded;
+
     // ---- init ----
 
     @Override
@@ -98,6 +108,13 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
             // init; unselected requirements are never checked.
             if (requiresDesktop(context, annotation)) {
                 DesktopSupport.check(config);
+                // Cross-process desktop session mutex: held for the WHOLE
+                // case lifecycle — acquired before any desktop session can
+                // be created, released only after bounded cleanup. A second
+                // JVM contending for the same interactive session waits up
+                // to desktop.session-lock.timeout, then fails this case
+                // during INIT instead of interleaving input (A12).
+                execution.sessionLock = sessionGuard().acquireSession(config);
             }
 
             CaseScope scope = CaseScope.open(ConfigResolver.standard(), overrides);
@@ -218,6 +235,19 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
                     execution.scope.close();
                 } catch (Throwable t) {
                     cleanupFailure = t;
+                }
+            }
+            // Release the desktop session mutex only AFTER cleanup — no
+            // desktop input may be in flight once the lock drops.
+            if (execution.sessionLock != null) {
+                try {
+                    execution.sessionLock.close();
+                } catch (Throwable t) {
+                    if (cleanupFailure == null) {
+                        cleanupFailure = t;
+                    } else {
+                        cleanupFailure.addSuppressed(t);
+                    }
                 }
             }
             if (cleanupFailure != null) {
@@ -380,6 +410,31 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
         return value.equals(tag.value());
     }
 
+    // ---- desktop session guard ----
+
+    private static DesktopSessionGuard sessionGuard() {
+        DesktopSessionGuard guard = sessionGuard;
+        if (guard == null && !sessionGuardLoaded) {
+            synchronized (E2eExtension.class) {
+                if (!sessionGuardLoaded) {
+                    sessionGuardLoaded = true;
+                    try {
+                        for (DesktopSessionGuard provider : java.util.ServiceLoader
+                                .load(DesktopSessionGuard.class)) {
+                            sessionGuard = provider;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                        // No usable provider: desktop cases still run; the
+                        // driver-level session lock remains the backstop.
+                    }
+                }
+                guard = sessionGuard;
+            }
+        }
+        return guard == null ? DesktopSessionGuard.NOOP : guard;
+    }
+
     // ---- per-invocation state ----
 
     private static Execution execution(ExtensionContext context) {
@@ -396,6 +451,7 @@ public class E2eExtension implements BeforeEachCallback, ParameterResolver, Test
         final Instant startedAt;
         volatile CaseScope scope;
         volatile CaseContext context;
+        volatile AutoCloseable sessionLock;
         volatile Throwable initFailure;
         volatile boolean finished;
 
