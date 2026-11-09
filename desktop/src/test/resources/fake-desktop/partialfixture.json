@@ -1,0 +1,17 @@
+{
+  "app": {"name": "PartialFixture"},
+  "windows": [
+    {
+      "id": "w1",
+      "title": "Partial Observation",
+      "incomplete": true,
+      "tree": {
+        "role": "window",
+        "name": "Partial Observation",
+        "children": [
+          {"role": "button", "name": "Maybe", "actions": ["Click"]}
+        ]
+      }
+    }
+  ]
+}

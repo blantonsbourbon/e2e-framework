@@ -48,6 +48,19 @@ final class DesktopErrors {
     }
 
     /**
+     * True when a call timed out only because the enclosing budget truncated
+     * the call deadline ({@code budgetBound} context set by
+     * {@link AgentDesktopClient}). The budget is effectively exhausted, so
+     * polling loops should keep waiting — the next {@code checkBudget} then
+     * reports the proper {@code LocatorTimeoutError}/{@code BudgetExceeded}
+     * instead of a transport-looking {@code CALL_TIMEOUT}.
+     */
+    static boolean budgetBoundTimeout(DriverOperationError error) {
+        return "CALL_TIMEOUT".equals(error.platformErrorCode())
+                && "true".equals(error.context().get("budgetBound"));
+    }
+
+    /**
      * Translates a {@link DriverOperationError} carrying a CLI error code into
      * the distinct typed error for that condition. Non-CLI failures pass
      * through unchanged.
