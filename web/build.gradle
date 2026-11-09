@@ -1,3 +1,55 @@
 dependencies {
     api project(':core')
+    api project(':junit')
+    api libs.playwright
+}
+
+// Downloads the Playwright browser binaries (chromium/firefox/webkit) for the
+// pinned playwright version into the default browser cache
+// (~/.cache/ms-playwright or %USERPROFILE%\AppData\Local\ms-playwright).
+// Run once per machine/CI image before executing web cases:
+//   ./gradlew :web:installPlaywrightBrowsers
+// A missing browser runtime fails cases with an EnvironmentError that points
+// here.
+tasks.register('installPlaywrightBrowsers', JavaExec) {
+    group = 'verification'
+    description = 'Downloads Playwright browser binaries required by web cases.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.microsoft.playwright.CLI'
+    args 'install'
+}
+
+// The missing-runtime case needs a JVM whose browser cache is empty and whose
+// download host is unreachable, so it runs in a dedicated Test task (wired
+// into `check`) instead of the main `test` task.
+tasks.named('test') {
+    filter {
+        excludeTestsMatching 'dev.e2e.web.MissingBrowserRuntimeTest'
+    }
+}
+
+def noBrowsersDir = layout.buildDirectory.dir('no-browsers').get().asFile
+
+tasks.register('missingBrowserRuntimeTest', Test) {
+    group = 'verification'
+    description = 'Verifies missing browser binaries produce an actionable error.'
+    dependsOn testClasses
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    scanForTestClasses = false
+    filter {
+        includeTestsMatching 'dev.e2e.web.MissingBrowserRuntimeTest'
+    }
+    doFirst {
+        noBrowsersDir.mkdirs()
+    }
+    environment 'PLAYWRIGHT_BROWSERS_PATH', noBrowsersDir.absolutePath
+    // .invalid never resolves: download attempts fail fast (DNS) instead of
+    // hanging on connect timeouts, and PLAYWRIGHT_DOWNLOAD_HOST replaces all
+    // download mirrors so no real CDN is ever contacted.
+    environment 'PLAYWRIGHT_DOWNLOAD_HOST', 'http://pw-download.invalid'
+}
+
+tasks.named('check') {
+    dependsOn 'missingBrowserRuntimeTest'
 }

@@ -161,6 +161,11 @@ public final class CaseContext implements AutoCloseable {
         this.webFactory = factory;
     }
 
+    /** Whether a web session factory has been installed for this attempt. */
+    public boolean hasWebSessionFactory() {
+        return webFactory != null;
+    }
+
     /** Installs the factory used by {@link #desktopSession()}; desktop seam. */
     public void installDesktopSessionFactory(SessionFactory factory) {
         this.desktopFactory = factory;
