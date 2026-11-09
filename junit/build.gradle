@@ -1,3 +1,16 @@
 dependencies {
     api project(':core')
+    api libs.junit.jupiter.api
+
+    testImplementation libs.junit.platform.launcher
+}
+
+tasks.named('test') {
+    // Fixture classes contain intentionally failing/skipped cases; they are
+    // executed through the JUnit Platform by the module's own tests, never
+    // directly by Gradle.
+    filter {
+        excludeTestsMatching 'dev.e2e.junit.fixtures.*'
+        excludeTestsMatching 'dev.e2e.junit.probe.*'
+    }
 }
