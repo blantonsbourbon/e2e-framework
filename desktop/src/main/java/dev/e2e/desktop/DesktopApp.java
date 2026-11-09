@@ -24,6 +24,15 @@ import java.util.Map;
  * {@code noAttach}) and marks it framework-owned so {@link #close()} releases
  * it; {@link #attach(AgentDesktopClient, String)} binds to an already-running
  * app and never closes it.
+ *
+ * <p><b>Ownership convention.</b> Only framework-launched apps are
+ * auto-closed: {@code close-app} tears down the whole process, including
+ * every child window it owns. Attached (user-provided) apps are never
+ * killed — closing their scope only releases this session's references.
+ * Child windows and application data are not tracked individually; they
+ * belong to the owning app and are reclaimed with it. Per-app data cleanup
+ * (profiles, config dirs, fixtures) is an explicit fixture concern handled
+ * by the test suite, per spec.
  */
 public final class DesktopApp implements AutoCloseable {
 

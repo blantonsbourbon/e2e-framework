@@ -60,11 +60,28 @@ final class FakeAgentDesktopUi {
 
     // ================================================================ entry
 
+    // Global mode flags that may precede the command name (e.g. the
+    // --headed prefix AgentDesktopConfig adds for foreground input).
+    private static boolean headed;
+
     static void run(String[] args) {
         try {
-            String command = args.length == 0 ? "" : args[0];
-            String[] rest = new String[Math.max(0, args.length - 1)];
-            System.arraycopy(args, 1, rest, 0, rest.length);
+            // Strip leading global flags; the command is the first
+            // non-flag argument.
+            int i = 0;
+            while (i < args.length && args[i].startsWith("--")) {
+                if ("--headed".equals(args[i])) {
+                    headed = true;
+                } else if ("--headless".equals(args[i])) {
+                    headed = false;
+                }
+                i++;
+            }
+            String command = i >= args.length ? "" : args[i];
+            String[] rest = new String[Math.max(0, args.length - i - 1)];
+            if (rest.length > 0) {
+                System.arraycopy(args, i + 1, rest, 0, rest.length);
+            }
             dispatch(command, rest);
         } catch (FakeFailure f) {
             failEnvelope(f.code, f.getMessage(), f.delivery, f.retry,
@@ -80,8 +97,14 @@ final class FakeAgentDesktopUi {
         consumeScriptError(command);
         applyDelayedOps();
         switch (command) {
-            case "version" -> emitOk("version", Map.of("version", "1.0.1",
-                    "os", "linux", "target", "x86_64"));
+            case "version" -> {
+                Map<String, Object> data = new LinkedHashMap<>();
+                data.put("version", "1.0.1");
+                data.put("os", "linux");
+                data.put("target", "x86_64");
+                data.put("headed", headed);
+                emitOk("version", data);
+            }
             case "launch" -> launch(args);
             case "close-app" -> closeApp(args);
             case "list-apps" -> listApps(args);

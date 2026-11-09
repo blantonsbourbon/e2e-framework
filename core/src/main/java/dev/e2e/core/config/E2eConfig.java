@@ -29,6 +29,8 @@ public record E2eConfig(
         String agentDesktopPath,
         String agentDesktopStateDir,
         boolean desktopForegroundInput,
+        Duration desktopSessionLockTimeout,
+        String desktopSessionLockDir,
         Duration actionTimeout,
         Duration assertionTimeout,
         Duration caseTimeout,
@@ -59,6 +61,8 @@ public record E2eConfig(
                 null,                       // drivers.agent-desktop.path
                 null,                       // drivers.agent-desktop.state-dir
                 false,                      // desktop.foreground-input
+                Duration.ofMinutes(5),      // desktop.session-lock.timeout
+                null,                       // desktop.session-lock.dir
                 Duration.ofSeconds(30),     // timeouts.action
                 Duration.ofSeconds(30),     // timeouts.assertion
                 Duration.ofMinutes(5),      // timeouts.case
@@ -94,6 +98,22 @@ public record E2eConfig(
             throw new ConfigError("execution.max-reruns must be >= 0",
                     null, Map.of("key", "execution.max-reruns",
                             "value", String.valueOf(maxReruns)));
+        }
+        requirePositive(desktopSessionLockTimeout, "desktop.session-lock.timeout");
+        if (desktopSessionLockDir != null) {
+            String dir = desktopSessionLockDir.trim();
+            boolean absolute;
+            try {
+                absolute = !dir.isEmpty() && java.nio.file.Paths.get(dir).isAbsolute();
+            } catch (java.nio.file.InvalidPathException e) {
+                absolute = false;
+            }
+            if (!absolute) {
+                throw new ConfigError(
+                        "desktop.session-lock.dir must be an absolute path: " + dir,
+                        null, Map.of("key", "desktop.session-lock.dir",
+                                "value", desktopSessionLockDir));
+            }
         }
         if (mode == RunMode.HEADLESS && desktopForegroundInput) {
             throw new ConfigError(

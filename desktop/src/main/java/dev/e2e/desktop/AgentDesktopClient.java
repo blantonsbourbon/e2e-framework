@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Process-layer client for the agent-desktop CLI.
@@ -40,6 +41,19 @@ import java.util.Map;
 public final class AgentDesktopClient implements AutoCloseable {
 
     private static final int STDERR_TAIL_CHARS = 500;
+
+    /**
+     * Commands that synthesize raw keyboard/mouse input rather than using
+     * semantic UIA patterns. They are rejected before any process is spawned
+     * unless {@link AgentDesktopConfig#foregroundInput()} is enabled (which
+     * {@code desktop.foreground-input} maps to, together with the
+     * {@code --headed} prefix). Semantic operations — {@code click} via the
+     * UIA invoke pattern, {@code set-value}, {@code check}, window ops — are
+     * never gated.
+     */
+    private static final Set<String> FOREGROUND_COMMANDS = Set.of(
+            "type", "double-click", "triple-click", "right-click",
+            "press", "key", "key-down", "key-up", "mouse-click", "mouse-move");
 
     private final AgentDesktopConfig config;
     private final CliProcessRunner runner;
@@ -89,6 +103,7 @@ public final class AgentDesktopClient implements AutoCloseable {
                 throw new IllegalArgumentException("arguments must not contain null");
             }
         }
+        requireForegroundInput(arguments.get(0));
 
         TimeoutBudget budget;
         try {
@@ -334,6 +349,18 @@ public final class AgentDesktopClient implements AutoCloseable {
 
     // ---------- helpers ----------
 
+    private void requireForegroundInput(String command) {
+        if (!FOREGROUND_COMMANDS.contains(command) || config.foregroundInput()) {
+            return;
+        }
+        throw new ConfigError(
+                "agent-desktop command '" + command + "' requires foreground "
+                        + "keyboard/mouse input, which is disabled; set "
+                        + "desktop.foreground-input=true (headed mode) to enable it",
+                "FOREGROUND_INPUT_DISABLED",
+                Map.of("command", command, "key", "desktop.foreground-input"));
+    }
+
     private void ensureOpen() {
         if (closed) {
             throw new IllegalStateException("AgentDesktopClient is closed");
@@ -350,6 +377,15 @@ public final class AgentDesktopClient implements AutoCloseable {
         if (Files.isDirectory(exe)) {
             throw new EnvironmentError(
                     "agent-desktop executable is a directory: " + exe,
+                    null, Map.of("path", exe.toString()));
+        }
+        // Files.isExecutable is unreliable on Windows (no exec bit); only
+        // enforce it where the filesystem distinguishes executability.
+        boolean windows = System.getProperty("os.name", "")
+                .toLowerCase(java.util.Locale.ROOT).contains("windows");
+        if (!windows && !Files.isExecutable(exe)) {
+            throw new EnvironmentError(
+                    "agent-desktop executable is not executable: " + exe,
                     null, Map.of("path", exe.toString()));
         }
         Path workDir = config.workingDirectory();

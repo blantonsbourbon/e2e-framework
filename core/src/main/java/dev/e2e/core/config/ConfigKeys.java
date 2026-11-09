@@ -24,6 +24,8 @@ public final class ConfigKeys {
     public static final String DRIVERS_AGENT_DESKTOP_PATH = "drivers.agent-desktop.path";
     public static final String DRIVERS_AGENT_DESKTOP_STATE_DIR = "drivers.agent-desktop.state-dir";
     public static final String DESKTOP_FOREGROUND_INPUT = "desktop.foreground-input";
+    public static final String DESKTOP_SESSION_LOCK_TIMEOUT = "desktop.session-lock.timeout";
+    public static final String DESKTOP_SESSION_LOCK_DIR = "desktop.session-lock.dir";
     public static final String TIMEOUTS_ACTION = "timeouts.action";
     public static final String TIMEOUTS_ASSERTION = "timeouts.assertion";
     public static final String TIMEOUTS_CASE = "timeouts.case";

@@ -1,3 +1,11 @@
 dependencies {
     api project(':core')
+    // Optional JUnit integration seam: DesktopSupport.Probe (preflight) and
+    // SessionFactory (lazy desktop sessions). Consumers of the JUnit
+    // extension always have :junit on the classpath; the driver itself does
+    // not require it at compile time for core usage.
+    compileOnly project(':junit')
+
+    // Tests exercise the probe seam and session factory end-to-end.
+    testImplementation project(':junit')
 }
