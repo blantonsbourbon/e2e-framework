@@ -55,8 +55,13 @@ public record CaseResult(
         return attempt > 1;
     }
 
-    /** Logical case identity: {@code caseId} or {@code caseId[paramKey]}. */
-    public String displayId() {
+    /**
+     * Logical case identity: {@code caseId} or {@code caseId[paramKey]}.
+     * Named {@code logicalCaseId} to distinguish it from JUnit's
+     * {@link #displayName()} (the rendered invocation name) — this value is
+     * the stable key reporters group attempts by, not a display string.
+     */
+    public String logicalCaseId() {
         return paramKey == null || paramKey.isBlank()
                 ? caseId
                 : caseId + "[" + paramKey + "]";
