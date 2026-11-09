@@ -53,9 +53,9 @@ public final class FakeDesktopModelCli {
                 data = "{\"action\":\"" + command + "\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"}}";
             }
             case "select" -> {
-                require(flags.size() == 4 && flags.get(2).equals("--timeout-ms"));
+                require(flags.size() == 5 && flags.get(1).equals("--timeout-ms") && flags.get(3).equals("--"));
                 require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
-                Files.writeString(stored, flags.get(1));
+                Files.writeString(stored, flags.get(flags.size() - 1));
                 data = "{\"action\":\"select\",\"disposition\":{\"delivery\":\"delivered_verified\",\"retry\":\"unsafe\"}}";
             }
             case "check", "uncheck", "expand", "collapse" -> {
@@ -96,13 +96,13 @@ public final class FakeDesktopModelCli {
                 data = "{\"action\":\"click\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"},\"steps\":[{\"label\":\"Invoke\",\"mechanism\":\"semantic_api\",\"outcome\":\"succeeded\"}]}";
             }
             case "set-value" -> {
-                require(flags.size() >= 2);
+                require(flags.size() == 5 && flags.get(1).equals("--timeout-ms") && flags.get(3).equals("--"));
                 require(flags.get(0).equals("@s" + Files.readString(root.resolve("snapshot-count")) + ":e1"));
                 if (scenario.equals("stale-write") && !Files.exists(root.resolve("write-attempt"))) {
                     Files.writeString(root.resolve("write-attempt"), "1");
                     error(command, "STALE_REF", "not_delivered", true); return;
                 }
-                if (!scenario.equals("acknowledged-only")) Files.writeString(stored, flags.get(1));
+                if (!scenario.equals("acknowledged-only")) Files.writeString(stored, flags.get(flags.size() - 1));
                 data = "{\"action\":\"set-value\",\"disposition\":{\"delivery\":\"delivered_unverified\",\"retry\":\"unsafe\"}}";
             }
             default -> throw new IllegalArgumentException(command);

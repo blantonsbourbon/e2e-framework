@@ -4,11 +4,22 @@ import dev.e2e.core.*;
 import org.junit.jupiter.api.extension.*;
 import org.opentest4j.TestAbortedException;
 import java.util.*;
+import java.util.concurrent.*;
 
 /** JUnit entrypoint for case-local context, lifecycle and optional adapter discovery. */
 public final class E2eExtension implements BeforeEachCallback, AfterEachCallback, ParameterResolver,
         TestExecutionExceptionHandler, LifecycleMethodExecutionExceptionHandler {
     private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(E2eExtension.class);
+    private static final ScheduledThreadPoolExecutor DEADLINES = deadlines();
+    private static ScheduledThreadPoolExecutor deadlines() {
+        var executor = new ScheduledThreadPoolExecutor(1, task -> {
+            Thread signal = new Thread(task, "e2e-case-deadline");
+            signal.setDaemon(true);
+            return signal;
+        });
+        executor.setRemoveOnCancelPolicy(true);
+        return executor;
+    }
     private final Map<String,?> overrides;
     private final Map<String,?> environmentConfig;
     private final List<CaseListener> listeners;
@@ -45,6 +56,7 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
         try {
             var config = CaseConfig.resolve(overrides, environmentConfig);
             state.context = new CaseContext(new CaseScope(state.caseId, state.parameterKey, 1, config), listeners, providers);
+            state.startDeadline();
             for (var listener : listeners) listener.initialized(state.context);
             var target = config.get(ConfigKeys.RUN_TARGET);
             if (target.usesDesktop() && providers.stream().noneMatch(provider -> provider.target() == RunTarget.DESKTOP))
@@ -79,6 +91,7 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
     @Override public void afterEach(ExtensionContext junit) throws Exception {
         var state = state(junit);
         if (state == null) return;
+        state.stopDeadline(); // No deadline signal may race independent owner-thread cleanup.
         junit.getExecutionException().ifPresent(failure -> state.record(failure, FailurePhase.BODY));
         var context = state.context;
         boolean hadFailure = state.failure != null;
@@ -90,38 +103,45 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
                 try { scope.checkActive(); }
                 catch (Exception failure) { state.record(failure, FailurePhase.BODY); }
             }
-            var budget = scope.beginCleanup();
             var lifecycles = scope.lifecycles();
-            for (var lifecycle : lifecycles) {
-                try {
-                    budget.requireRemaining("failure evidence");
-                    lifecycle.beforeCleanup(scope, state.failure, budget, context::evidence);
-                    budget.requireRemaining("failure evidence");
-                } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
-            }
-            var resources = scope.resources();
-            for (int index = resources.size() - 1; index >= 0; index--) {
-                var resource = resources.get(index);
-                try {
-                    budget.requireRemaining("cleanup " + resource.name());
-                    resource.cleanup().cleanup(budget);
-                    budget.requireRemaining("cleanup " + resource.name());
-                } catch (Exception | Error failure) {
-                    var diagnostic = new ResourceCleanupException("Cannot clean up " + resource.name(), failure);
-                    state.record(diagnostic, FailurePhase.CLEANUP);
+            try {
+                var budget = scope.beginCleanup();
+                // Every evidence callback shares one child deadline; reserve the remainder for resources.
+                var evidenceBudget = budget.nested(java.time.Duration.ofNanos(Math.max(1, budget.remaining().toNanos() / 2)));
+                for (var lifecycle : lifecycles) {
+                    try {
+                        evidenceBudget.requireRemaining("failure evidence");
+                        lifecycle.beforeCleanup(scope, state.failure, evidenceBudget, context::evidence);
+                        evidenceBudget.requireRemaining("failure evidence");
+                    } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
                 }
-            }
-            for (var lifecycle : lifecycles) {
-                try {
-                    budget.requireRemaining("after-cleanup evidence");
-                    lifecycle.afterCleanup(scope, budget, context::evidence);
-                    budget.requireRemaining("after-cleanup evidence");
-                } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
-            }
-            for (int index = lifecycles.size() - 1; index >= 0; index--) {
-                try { lifecycles.get(index).release(scope); }
-                catch (Exception | Error diagnostic) {
-                    state.record(new ResourceCleanupException("Lifecycle release failed", diagnostic), FailurePhase.CLEANUP);
+                var resources = scope.resources();
+                for (int index = resources.size() - 1; index >= 0; index--) {
+                    var resource = resources.get(index);
+                    try {
+                        budget.requireRemaining("cleanup " + resource.name());
+                        resource.cleanup().cleanup(budget);
+                        budget.requireRemaining("cleanup " + resource.name());
+                    } catch (Exception | Error failure) {
+                        var diagnostic = new ResourceCleanupException("Cannot clean up " + resource.name(), failure);
+                        state.record(diagnostic, FailurePhase.CLEANUP);
+                    }
+                }
+                for (var lifecycle : lifecycles) {
+                    try {
+                        budget.requireRemaining("after-cleanup evidence");
+                        lifecycle.afterCleanup(scope, budget, context::evidence);
+                        budget.requireRemaining("after-cleanup evidence");
+                    } catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Lifecycle evidence failed", diagnostic), FailurePhase.CLEANUP); }
+                }
+            } catch (Exception | Error diagnostic) {
+                state.record(new ResourceCleanupException("Cleanup orchestration failed", diagnostic), FailurePhase.CLEANUP);
+            } finally {
+                for (int index = lifecycles.size() - 1; index >= 0; index--) {
+                    try { lifecycles.get(index).release(scope); }
+                    catch (Exception | Error diagnostic) {
+                        state.record(new ResourceCleanupException("Lifecycle release failed", diagnostic), FailurePhase.CLEANUP);
+                    }
                 }
             }
         }
@@ -152,6 +172,23 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
         CaseContext context;
         Throwable failure;
         FailurePhase phase;
+        private boolean running;
+        private ScheduledFuture<?> deadline;
+        synchronized void startDeadline() {
+            running = true;
+            Thread owner = Thread.currentThread();
+            deadline = DEADLINES.schedule(() -> {
+                synchronized (this) {
+                    if (!running) return;
+                    context.scope().cancel();
+                    owner.interrupt();
+                }
+            }, Math.max(0, context.scope().caseBudget().remaining().toNanos()), TimeUnit.NANOSECONDS);
+        }
+        synchronized void stopDeadline() {
+            running = false;
+            if (deadline != null) deadline.cancel(false);
+        }
         void record(Throwable thrown, FailurePhase at) {
             if (failure == null) { failure = thrown; phase = at; }
             else if (failure != thrown) failure.addSuppressed(thrown);

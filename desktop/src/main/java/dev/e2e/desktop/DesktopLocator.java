@@ -96,7 +96,7 @@ public final class DesktopLocator {
     /** Selects an option by display text once; the caller verifies the resulting UI state.
      * A noneditable combo need not expose a writable or readable value pattern. */
     public void select(String value) {
-        semanticAction("select", List.of(Objects.requireNonNull(value)), window.session().scope().actionBudget());
+        textAction("select", Objects.requireNonNull(value), window.session().scope().actionBudget());
     }
     /** Scrolls once through the native accessibility path; assert the resulting UI explicitly. */
     public void scroll(DesktopScrollDirection direction, int amount) {
@@ -152,13 +152,15 @@ public final class DesktopLocator {
     public void setValue(String value) {
         Objects.requireNonNull(value);
         TimeoutBudget budget = window.session().scope().actionBudget();
-        JsonNode node = resolve(budget);
-        String ref = DesktopSession.requiredText(node, "ref_id");
-        if (!ref.matches("@[A-Za-z0-9_-]+:e[0-9]+")) throw new DriverProtocolException("Invalid qualified ref");
-        JsonNode report = window.session().execute("set-value", List.of(ref, value, "--timeout-ms",
-                Long.toString(Math.max(1, budget.requireRemaining("set-value").toMillis()))), budget);
-        verifyReport("set-value", report);
+        textAction("set-value", value, budget);
         poll("value", value, budget, () -> resolve(budget).path("value").asText(null));
+    }
+    private void textAction(String action, String value, TimeoutBudget budget) {
+        String ref = DesktopSession.requiredText(resolve(budget), "ref_id");
+        if (!ref.matches("@[A-Za-z0-9_-]+:e[0-9]+")) throw new DriverProtocolException("Invalid qualified ref");
+        JsonNode report = window.session().execute(action, List.of(ref, "--timeout-ms",
+                Long.toString(Math.max(1, budget.requireRemaining(action).toMillis())), "--", value), budget);
+        verifyReport(action, report);
     }
     public void expectValue(String expected) {
         TimeoutBudget budget = window.session().scope().assertionBudget();

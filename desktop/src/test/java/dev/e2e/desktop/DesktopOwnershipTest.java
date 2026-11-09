@@ -19,6 +19,7 @@ class DesktopOwnershipTest {
     static Path directory;
     static String scenario;
     static Process attached;
+    static CaseResult completed;
     @Test void junitTerminatesOwnedProcessEvenWhenNativeInventoryFailsDuringInitialization() throws Exception {
         directory = temporary;
         for (String mode : List.of("owned", "inventory-fails", "expired-case", "cancelled")) {
@@ -29,6 +30,31 @@ class DesktopOwnershipTest {
             assertEquals(mode.equals("owned") ? 0 : 1, summary.getTestsFailedCount());
             long pid = Long.parseLong(Files.readString(directory.resolve("pid")));
             assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "Owned child must be reaped");
+        }
+    }
+    @Test void exhaustedEvidenceAllowanceStillReapsOwnedProcessAndPreservesPrimaryAssertion() throws Exception {
+        directory = temporary; scenario = "owned"; completed = null;
+        var summary = run(EvidenceExhausted.class);
+        assertEquals(1, summary.getTestsFailedCount());
+        assertEquals(CaseStatus.FAILED, completed.status());
+        assertEquals("primary assertion", completed.failure().getMessage());
+        assertTrue(completed.failure().getSuppressed().length > 0);
+        long pid = Long.parseLong(Files.readString(directory.resolve("pid")));
+        assertFalse(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false), "owned child survives exhausted evidence budget");
+    }
+    public static class EvidenceExhausted {
+        @RegisterExtension static E2eExtension extension = E2eExtension.builder()
+            .overrides(Map.of("timeout.cleanup", 600, "evidence.policy", "none"))
+            .listener(new CaseListener() { public void completed(CaseResult result) { completed = result; } }).build();
+        @Test void fails(CaseContext context) {
+            var command = childCommand();
+            new DesktopSession(context.scope(), cli()).launch(Path.of(command.get(0)), command.subList(1, command.size()));
+            context.scope().registerLifecycle(new CaseLifecycle() {
+                public void beforeCleanup(CaseScope scope, Throwable failure, TimeoutBudget budget, EvidenceSink sink) {
+                    while (!budget.expired()) Thread.onSpinWait();
+                }
+            });
+            throw new AssertionError("primary assertion");
         }
     }
     @Test void junitLeavesUserAttachedProcessRunning() throws Exception {

@@ -8,9 +8,11 @@ import java.nio.file.Path;
 /** Typed, case-bound desktop operations above the native process boundary. */
 public final class DesktopSession {
     private final CaseScope scope;
-    private final DesktopCli cli;
+    private final DesktopDiagnostics diagnostics;
     public DesktopSession(CaseScope scope, DesktopCli cli) {
-        this.scope = Objects.requireNonNull(scope); this.cli = Objects.requireNonNull(cli);
+        this.scope = Objects.requireNonNull(scope);
+        diagnostics = DesktopDiagnostics.install(scope);
+        diagnostics.driver(Objects.requireNonNull(cli));
     }
     /** Opens using the selected platform preflight and case-wide desktop lease. */
     public static DesktopSession open(CaseScope scope) { return new DesktopSessionProvider().create(scope); }
@@ -82,7 +84,7 @@ public final class DesktopSession {
     }
     JsonNode execute(String command, List<String> args, TimeoutBudget budget) {
         scope.checkActive();
-        try { return cli.execute(command, args, budget.requireRemaining(command), scope::cancelled).data(); }
+        try { return diagnostics.execute(command, args, budget); }
         catch (DesktopCommandException failure) { throw DesktopFailures.translate(failure); }
     }
     CaseScope scope() { return scope; }

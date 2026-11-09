@@ -162,12 +162,12 @@ public final class WebSession implements CaseLifecycle {
         evidence.attach(new EvidenceDescription(name, mediaType, extension, path, null, Map.of("platform", "web")));
     }
     @FunctionalInterface private interface Capture { void run() throws Exception; }
-    private static void attempt(List<Exception> failures, TimeoutBudget budget, String operation, Capture capture) {
+    private static void attempt(List<Throwable> failures, TimeoutBudget budget, String operation, Capture capture) {
         try {
             budget.requireRemaining(operation);
             capture.run();
             budget.requireRemaining(operation);
-        } catch (Exception failure) { failures.add(failure); }
+        } catch (Exception | Error failure) { failures.add(failure); }
     }
 
     /** Capture each policy-approved item independently, before native resources close. */
@@ -176,15 +176,8 @@ public final class WebSession implements CaseLifecycle {
         EvidencePolicy policy = scope.config().get(ConfigKeys.EVIDENCE_POLICY);
         boolean publish = policy == EvidencePolicy.ALWAYS || (policy == EvidencePolicy.FAILURE_ONLY && failure != null);
         publishVideo = publish;
-        var failures = new ArrayList<Exception>();
+        var failures = new ArrayList<Throwable>();
         if (publish && page != null) {
-            if (scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
-                attempt(failures, budget, "web screenshot", () -> {
-                    Path path = artifact("screenshot.png");
-                    page.screenshot(new Page.ScreenshotOptions().setPath(path).setTimeout(millis(budget, "web screenshot")));
-                    publish(evidence, "Web screenshot", "image/png", "png", path);
-                });
-            }
             if (scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
                 attempt(failures, budget, "web page URL", () -> publish(evidence, "Web page URL", "text/plain", "txt",
                     Files.writeString(artifact("page-url.txt"), page.url())));
@@ -192,6 +185,13 @@ public final class WebSession implements CaseLifecycle {
                     Files.writeString(artifact("console.txt"), String.join(System.lineSeparator(), consoleMessages))));
                 attempt(failures, budget, "web page errors", () -> publish(evidence, "Web page errors", "text/plain", "txt",
                     Files.writeString(artifact("page-errors.txt"), String.join(System.lineSeparator(), pageErrors))));
+            }
+            if (scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
+                attempt(failures, budget, "web screenshot", () -> {
+                    Path path = artifact("screenshot.png");
+                    page.screenshot(new Page.ScreenshotOptions().setPath(path).setTimeout(millis(budget, "web screenshot")));
+                    publish(evidence, "Web screenshot", "image/png", "png", path);
+                });
             }
         }
         if (tracing) {
@@ -213,7 +213,7 @@ public final class WebSession implements CaseLifecycle {
     /** Post-close seam for video finalized by native context closure. */
     @Override public void afterCleanup(CaseScope owner, TimeoutBudget budget, EvidenceSink evidence) {
         scope.checkOwner();
-        var failures = new ArrayList<Exception>();
+        var failures = new ArrayList<Throwable>();
         for (int index = 0; index < videos.size(); index++) {
             Video video = videos.get(index);
             String name = "Web video " + (index + 1);

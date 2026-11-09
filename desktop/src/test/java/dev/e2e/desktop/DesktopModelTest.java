@@ -39,6 +39,16 @@ class DesktopModelTest {
         box.expectState(DesktopState.CHECKED, false);
     }
 
+    @Test void literalNativeOptionNamesRemainTextAndAreVisibleInFreshPostState() {
+        var field = session("literal").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
+        for (String literal : List.of("--stdin", "--timeout-ms")) {
+            field.setValue(literal);
+            field.expectValue(literal);
+            field.select(literal);
+            field.expectValue(literal);
+        }
+    }
+
     @Test void selectionVerifiesTheNewValueThroughTheDurableLocator() {
         var combo = session("semantic").attach(42).window("Document").locator(DesktopQuery.role("textfield"));
         combo.select("Express");

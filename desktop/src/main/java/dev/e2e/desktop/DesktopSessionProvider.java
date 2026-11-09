@@ -33,8 +33,10 @@ public final class DesktopSessionProvider implements SessionProvider<DesktopSess
             scope.registerLifecycle(new CaseLifecycle() {
                 @Override public void release(CaseScope owner) { lock.close(); }
             });
+            var diagnostics = DesktopDiagnostics.install(scope);
             DesktopCli cli = cliFactory == null ? configuredCli(scope) : cliFactory.apply(scope);
-            JsonNode status = cli.execute("status", List.of(), scope.actionBudget().requireRemaining("desktop preflight"), scope::cancelled).data();
+            diagnostics.driver(cli);
+            JsonNode status = diagnostics.execute("status", List.of(), scope.actionBudget());
             validateStatus(status);
             return new Prepared(cli);
         });

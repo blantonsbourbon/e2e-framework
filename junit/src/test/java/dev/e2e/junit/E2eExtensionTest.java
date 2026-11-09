@@ -168,6 +168,75 @@ class E2eExtensionTest {
             throw new AssertionError("original business assertion");
         }
     }
+    static boolean assertAfterDeadline;
+    static boolean finishedInterrupted;
+    @Test void wholeCaseDeadlineInterruptsBlockingBodyAndCleansUpBeforeCompletion() {
+        assertAfterDeadline = false;
+        long start = System.nanoTime();
+        var summary = run(BlockingBody.class);
+        boolean restored = finishedInterrupted;
+        assertEquals(1, summary.getTestsFailedCount());
+        assertFalse(restored, "body consumed its interrupt before cleanup");
+        assertTrue(java.time.Duration.ofNanos(System.nanoTime() - start).toMillis() < 1500);
+        assertEquals(List.of("cancelled", "evidence", "close", "released"), events);
+        assertEquals(CaseStatus.BROKEN, results.get(0).status());
+    }
+    @Test void deadlineKeepsOriginalAssertionAndRestoresUnconsumedInterruptionAfterCleanup() {
+        assertAfterDeadline = true;
+        var summary = run(BlockingBody.class);
+        boolean restored = finishedInterrupted;
+        assertTrue(restored);
+        assertEquals(1, summary.getTestsFailedCount());
+        assertEquals(CaseStatus.FAILED, results.get(0).status());
+        assertEquals("assertion after deadline", results.get(0).failure().getMessage());
+        assertEquals(List.of("cancelled", "evidence", "close", "released"), events);
+    }
+    public static class BlockingBody {
+        @RegisterExtension static E2eExtension e2e = E2eExtension.builder()
+            .overrides(Map.of("timeout.case", 300, "timeout.cleanup", 500)).listener(REPORT).build();
+        @Test void blocks(CaseContext context) throws Exception {
+            context.scope().registerLifecycle(new CaseLifecycle() {
+                public void beforeCleanup(CaseScope scope, Throwable failure, TimeoutBudget budget, EvidenceSink sink) {
+                    assertFalse(Thread.currentThread().isInterrupted());
+                    assertTrue(budget.remaining().toMillis() > 0);
+                    events.add("evidence");
+                }
+                public void release(CaseScope scope) { events.add("released"); }
+            });
+            context.scope().registerResource(new ResourceRegistration("driver", Ownership.FRAMEWORK_OWNED,
+                budget -> { Thread.sleep(25); events.add("close"); }));
+            try { Thread.sleep(2000); }
+            catch (InterruptedException expired) {
+                assertTrue(context.scope().cancelled());
+                assertThrows(DriverOperationException.class, () -> context.session(Long.class, scope -> 1L));
+                events.add("cancelled");
+                if (assertAfterDeadline) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("assertion after deadline");
+                }
+                // Even a body that consumes its interrupt and returns cannot pass.
+            }
+        }
+    }
+    @Test void expiredCleanupStillReleasesLeaseAndCompletesOriginalFailure() {
+        assertEquals(1, run(ImmediatelyExpiredCleanup.class).getTestsFailedCount());
+        assertEquals(List.of("released"), events);
+        assertEquals(CaseStatus.FAILED, results.get(0).status());
+        assertEquals("primary assertion", results.get(0).failure().getMessage());
+    }
+    public static class ImmediatelyExpiredCleanup {
+        @RegisterExtension static E2eExtension e2e = E2eExtension.builder()
+            .overrides(Map.of("timeout.cleanup", java.time.Duration.ofNanos(1))).listener(REPORT).build();
+        @Test void fails(CaseContext context) {
+            context.scope().registerLifecycle(new CaseLifecycle() {
+                public void beforeCleanup(CaseScope scope, Throwable failure, TimeoutBudget budget, EvidenceSink sink) {
+                    fail("expired evidence must not start");
+                }
+                public void release(CaseScope scope) { events.add("released"); }
+            });
+            throw new AssertionError("primary assertion");
+        }
+    }
     @Test void cancellationStopsNewActionsAndStillClosesResources() {
         var summary = run(Cancelled.class);
         assertEquals(1, summary.getTestsFailedCount());
@@ -292,7 +361,13 @@ class E2eExtensionTest {
     }
     static org.junit.platform.launcher.listeners.TestExecutionSummary run(Class<?> fixture) {
         var summary = new SummaryGeneratingListener();
-        LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request().selectors(selectClass(fixture)).build(), summary);
+        finishedInterrupted = false;
+        LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request().selectors(selectClass(fixture)).build(), summary,
+            new org.junit.platform.launcher.TestExecutionListener() {
+                public void executionFinished(org.junit.platform.launcher.TestIdentifier test, org.junit.platform.engine.TestExecutionResult result) {
+                    if (test.isTest()) finishedInterrupted = Thread.currentThread().isInterrupted();
+                }
+            });
         return summary.getSummary();
     }
 }

@@ -14,7 +14,7 @@ Read typed values with `config.get(ConfigKeys.WEB_BROWSER)`. The schema covers r
 
 `FrameworkFailure` exposes `category()`, `platformCode()` (nullable) and immutable `context()`. Runtime subclasses preserve the original cause: `ConfigException`, `EnvironmentException`, `LocatorAmbiguityException`, `LocatorTimeoutException`, `DriverProtocolException`, `DriverOperationException`, `ResourceCleanupException`. `AssertionFailure` extends `AssertionError` and implements the same diagnostics so official JUnit/reporting adapters classify assertions as failed.
 
-`StepDescription`/`StepListener` and `EvidenceDescription`/`EvidenceSink` are report-independent boundaries. Evidence references a materialized file and optional step ID; null associates it with the case. Metadata and step parameters are immutable. Adapters apply sensitivity and evidence policy before forwarding data to these boundaries.
+`StepDescription`/`StepListener` and `EvidenceDescription`/`EvidenceSink` are report-independent boundaries. Evidence references a materialized file and optional step ID; null associates it with the case. `EvidenceSink.attach` consumes bytes synchronously: copy or transform producer files before returning because temporary staging paths may then be deleted. Metadata and step parameters are immutable. Adapters apply sensitivity and evidence policy before forwarding data to these boundaries.
 
 Verification: `./gradlew :core:test` on a build node with normal process/socket access. In the restricted implementation sandbox, `/tmp/e2e-implementation/verify-java.py <repository> core` compiles Java with `--release 17` and runs the official cached JUnit engine; this is an offline fallback, not a Gradle build claim.
 
