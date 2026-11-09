@@ -35,6 +35,8 @@ public final class ConfigKeys {
     public static final String RESULTS_DIRECTORY = "results.directory";
     public static final String RESULTS_ALLURE_DIRECTORY = "results.allure-directory";
     public static final String ATTACHMENTS_POLICY = "attachments.policy";
+    public static final String WEB_TRACE = "web.trace";
+    public static final String WEB_VIDEO = "web.video";
 
     private ConfigKeys() {
     }

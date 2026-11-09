@@ -12,6 +12,14 @@ def allureCliHome = project(':allure').layout.buildDirectory.dir('allure-cli')
 def webSliceResultsDir = layout.buildDirectory.dir('web-slice/allure-results')
 def webSliceReportDir = layout.buildDirectory.dir('web-slice/allure-report')
 
+// Browser matrix (acceptance A2): comma-separated engines the slice's
+// WebBrowserMatrixCases parameterized smoke must genuinely pass on.
+// Override per node with -Pe2e.web.browsers=chromium or the
+// E2E_WEB_MATRIX_BROWSERS environment variable; default certifies all three.
+def webMatrixBrowsers = System.getenv('E2E_WEB_MATRIX_BROWSERS')
+        ?: (project.findProperty('e2e.web.browsers')?.toString()
+                ?: 'chromium,firefox,webkit')
+
 // Web end-to-end slice (ticket #6): runs the dev.e2e.examples.slice fixture
 // cases — including the deliberately failing one — in real Chromium. The
 // deliberate failure must not fail the build, so ignoreFailures is set; the
@@ -33,6 +41,7 @@ tasks.register('webSliceTest', Test) {
     // official adapter via allure.results.directory.
     systemProperty 'e2e.results.allure-directory',
             webSliceResultsDir.get().asFile.absolutePath
+    systemProperty 'e2e.web.matrix.browsers', webMatrixBrowsers
     doFirst {
         // Fresh shard per run so the verifier sees exactly one run's results.
         delete webSliceResultsDir, webSliceReportDir
@@ -48,4 +57,7 @@ tasks.named('test') {
     dependsOn ':allure:prepareAllureCli', 'webSliceTest'
     systemProperty 'e2e.allure.cli.home',
             allureCliHome.get().asFile.absolutePath
+    // The report verifier asserts one result per enabled matrix engine; it
+    // must resolve the same engine list the slice task ran with.
+    systemProperty 'e2e.web.matrix.browsers', webMatrixBrowsers
 }

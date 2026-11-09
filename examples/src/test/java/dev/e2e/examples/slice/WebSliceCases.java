@@ -74,7 +74,7 @@ public class WebSliceCases {
     }
 
     @E2eCase(id = "examples.web.deliberate-failure",
-            config = {"timeouts.action=PT5S"})
+            config = {"timeouts.action=PT5S", "web.trace=true"})
     @Test
     void deliberateAssertionFailure(CaseContext context) throws Exception {
         WebSession session = (WebSession) context.webSession();
@@ -84,6 +84,12 @@ public class WebSliceCases {
         page.locator("#name").fill("devin");
         page.locator("#save").click();
         PlaywrightAssertions.assertThat(page.locator("#out")).hasText("saved:devin");
+
+        // Move to the /errors fixture, which emits a console.error and an
+        // uncaught page error, so the failure evidence below must contain
+        // both console and page-error entries.
+        page.navigate(server.baseUrl() + "/errors");
+        PlaywrightAssertions.assertThat(page.locator("#title")).hasText("errors");
 
         // Deliberate assertion failure: the Allure result must be 'failed'
         // and carry the web failure evidence (screenshot, page URL, console
