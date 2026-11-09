@@ -155,6 +155,6 @@ Native acceptance is opt-in through manual dispatch input `native_windows=true`.
 | --- | --- |
 | Linux Java 17 build, real Chromium, Allure HTML/archive | Passed in [CI run 42564506335](https://github.com/blantonsbourbon/e2e-framework/actions/runs/42564506335) before the final hardening changes |
 | Windows x64 self-contained WPF compile/publish | Passed with .NET SDK 10.0.402 in the same CI run; compilation does not certify native UI behavior |
-| Expanded browser/Windows matrix, local publication consumers, final hardening | Workflow and acceptance checks delivered; a successful run of this revision is required |
+| Expanded browser/Windows matrix, local publication consumers, final hardening | Executed by [Backend validation](https://github.com/blantonsbourbon/e2e-framework/actions/workflows/backend.yml); inspect the revision's checks and archived raw/HTML reports |
 | Real Windows UIA, foreground input and cross-end chain | Pending interactive Windows node execution; no certified control/application coverage claimed |
 | Restricted implementation node | Cached real Java/JUnit/Allure checks available; Gradle socket locking, Chromium crashpad sockets and Windows interop blocked |
