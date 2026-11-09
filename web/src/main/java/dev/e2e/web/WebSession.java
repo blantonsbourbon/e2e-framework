@@ -5,6 +5,10 @@ import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
 /**
  * A per-case Web session: one Playwright instance, one {@link Browser}, one
  * isolated {@link BrowserContext} and its primary {@link Page}.
@@ -22,10 +26,17 @@ import com.microsoft.playwright.Playwright;
  */
 public final class WebSession implements AutoCloseable {
 
+    /** Upper bound on retained console/page-error lines per session. */
+    static final int MAX_DIAGNOSTIC_LINES = 500;
+
     private final Playwright playwright;
     private final Browser browser;
     private final BrowserContext context;
     private final Page page;
+    private final List<String> consoleMessages =
+            Collections.synchronizedList(new ArrayList<>());
+    private final List<String> pageErrors =
+            Collections.synchronizedList(new ArrayList<>());
     private volatile boolean closed;
 
     WebSession(Playwright playwright, Browser browser,
@@ -58,6 +69,48 @@ public final class WebSession implements AutoCloseable {
     /** The primary page of this case's context. */
     public Page page() {
         return page;
+    }
+
+    /**
+     * Console messages observed on the primary page since session creation,
+     * oldest first, formatted {@code "[type] text"}. Bounded to the most
+     * recent {@value #MAX_DIAGNOSTIC_LINES} entries; captured automatically
+     * by {@link WebSessionFactory} for failure diagnostics.
+     */
+    public List<String> consoleMessages() {
+        synchronized (consoleMessages) {
+            return List.copyOf(consoleMessages);
+        }
+    }
+
+    /**
+     * Uncaught page errors (uncaught exceptions, failed resource loads
+     * surfaced as page errors) observed on the primary page since session
+     * creation, oldest first. Bounded like {@link #consoleMessages()}.
+     */
+    public List<String> pageErrors() {
+        synchronized (pageErrors) {
+            return List.copyOf(pageErrors);
+        }
+    }
+
+    /** Records one console message; called by the factory's page listener. */
+    void recordConsoleMessage(String type, String text) {
+        appendBounded(consoleMessages, "[" + type + "] " + text);
+    }
+
+    /** Records one page error; called by the factory's page listener. */
+    void recordPageError(String error) {
+        appendBounded(pageErrors, error);
+    }
+
+    private static void appendBounded(List<String> log, String line) {
+        synchronized (log) {
+            while (log.size() >= MAX_DIAGNOSTIC_LINES) {
+                log.remove(0);
+            }
+            log.add(line);
+        }
     }
 
     /** True after {@link #close()} has run. */

@@ -2,6 +2,7 @@ package dev.e2e.web;
 
 import dev.e2e.junit.CaseContext;
 import dev.e2e.junit.E2eExtension;
+import dev.e2e.junit.FailureEvidenceHooks;
 import dev.e2e.junit.SessionFactory;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.extension.InvocationInterceptor;
@@ -36,6 +37,13 @@ import java.nio.file.Path;
  * first {@code webSession()} call.
  */
 public class WebExtension implements InvocationInterceptor {
+
+    static {
+        // Cross-cutting failure capture (screenshot, page URL, console/page
+        // errors) for every failed case in this JVM. The hook is a no-op for
+        // cases without a live web session.
+        FailureEvidenceHooks.add(WebFailureEvidence.INSTANCE);
+    }
 
     private final SessionFactory factory;
 
