@@ -36,7 +36,18 @@ public interface Evidence {
     }
 
     static Evidence of(String name, String mediaType, byte[] content, boolean sensitive) {
+        return of(name, mediaType, "other", content, sensitive);
+    }
+
+    /**
+     * Evidence with an explicit {@link #kind()} — e.g. {@code "screenshot"},
+     * {@code "snapshot"} or {@code "dom"} — so attachment policies can
+     * distinguish artifacts that may capture sensitive on-screen data.
+     */
+    static Evidence of(String name, String mediaType, String kind,
+                       byte[] content, boolean sensitive) {
         byte[] copy = content == null ? new byte[0] : content.clone();
+        String effectiveKind = kind == null || kind.isBlank() ? "other" : kind;
         return new Evidence() {
             @Override
             public String name() {
@@ -46,6 +57,11 @@ public interface Evidence {
             @Override
             public String mediaType() {
                 return mediaType;
+            }
+
+            @Override
+            public String kind() {
+                return effectiveKind;
             }
 
             @Override

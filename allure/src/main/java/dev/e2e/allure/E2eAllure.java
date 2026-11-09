@@ -51,6 +51,8 @@ public final class E2eAllure {
     private static final AtomicBoolean INSTALLING = new AtomicBoolean();
     private static final AllureCaseReporter REPORTER = new AllureCaseReporter();
     private static volatile boolean reporterRegistered;
+    /** Whether a results-writing lifecycle has been bound explicitly. */
+    private static volatile boolean lifecycleBound;
 
     private E2eAllure() {
     }
@@ -100,9 +102,26 @@ public final class E2eAllure {
             return;
         }
         try {
-            if (System.getProperty(RESULTS_DIRECTORY_PROPERTY) == null) {
+            String explicit = System.getProperty(RESULTS_DIRECTORY_PROPERTY);
+            if (explicit == null) {
                 System.setProperty(RESULTS_DIRECTORY_PROPERTY,
                         shardDirectory(runConfig()).toString());
+            }
+            // Install the lifecycle ourselves so every serialized result and
+            // attachment passes through SecretMaskingResultsWriter — secrets
+            // are masked at the last point before they reach disk (A16).
+            // The directory is the shard dir we just published, or the
+            // explicitly configured allure.results.directory. An
+            // already-bound lifecycle (useResultsDirectory / a previous
+            // install) is never replaced.
+            if (!lifecycleBound) {
+                Path resultsDir = explicit != null
+                        ? Paths.get(explicit)
+                        : shardDirectory(runConfig());
+                Allure.setLifecycle(new AllureLifecycle(
+                        new SecretMaskingResultsWriter(
+                                new FileSystemResultsWriter(resultsDir, false, true))));
+                lifecycleBound = true;
             }
         } finally {
             INSTALLING.set(false);
@@ -122,6 +141,42 @@ public final class E2eAllure {
     }
 
     /**
+     * Identity of the machine that produced this shard's results, recorded as
+     * the {@code e2e.node} label on every case so merged multi-node reports
+     * keep per-node source attribution (A14). Resolution order:
+     * {@code e2e.node.name} system property → {@code E2E_NODE_NAME} /
+     * {@code CI_NODE_NAME} / {@code NODE_NAME} env vars → OS hostname →
+     * {@code "unknown"}.
+     */
+    public static String nodeName() {
+        String configured = System.getProperty("e2e.node.name");
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("E2E_NODE_NAME");
+        }
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("CI_NODE_NAME");
+        }
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("NODE_NAME");
+        }
+        if (configured != null && !configured.isBlank()) {
+            return configured.trim();
+        }
+        String host = System.getenv("HOSTNAME");
+        if (host == null || host.isBlank()) {
+            host = System.getenv("COMPUTERNAME");
+        }
+        if (host != null && !host.isBlank()) {
+            return host.trim();
+        }
+        try {
+            return java.net.InetAddress.getLocalHost().getHostName();
+        } catch (Exception e) {
+            return "unknown";
+        }
+    }
+
+    /**
      * Test/embedding hook: binds the shared {@link AllureLifecycle} to a
      * {@link FileSystemResultsWriter} rooted at {@code directory}, so a single
      * launcher session writes into an isolated directory. Must be called
@@ -130,7 +185,9 @@ public final class E2eAllure {
      */
     public static void useResultsDirectory(Path directory) {
         Allure.setLifecycle(new AllureLifecycle(
-                new FileSystemResultsWriter(directory, false, true)));
+                new SecretMaskingResultsWriter(
+                        new FileSystemResultsWriter(directory, false, true))));
+        lifecycleBound = true;
     }
 
     /** Test hook: restores default lifecycle wiring and reporter registration. */
@@ -144,5 +201,6 @@ public final class E2eAllure {
         }
         INSTALLING.set(false);
         runConfig = null;
+        lifecycleBound = false;
     }
 }

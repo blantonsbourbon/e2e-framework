@@ -66,17 +66,22 @@ public final class DesktopFailureEvidence implements FailureEvidenceHook {
         List<Throwable> problems = new ArrayList<>();
         // Cheap text evidence first; snapshots last (largest artifacts).
         capture(context, problems, "desktop-actions.log", "text/plain",
-                () -> diagnostics.actionSummary().getBytes(StandardCharsets.UTF_8));
+                "log", () -> diagnostics.actionSummary().getBytes(StandardCharsets.UTF_8));
         capture(context, problems, "desktop-stderr.log", "text/plain",
-                () -> diagnostics.stderrTail().getBytes(StandardCharsets.UTF_8));
-        int index = 0;
-        for (Map.Entry<String, String> snapshot : diagnostics.snapshots().entrySet()) {
-            index++;
-            String key = snapshot.getKey();
-            capture(context, problems,
-                    "desktop-snapshot-" + index + "-" + fileSafe(key) + ".json",
-                    "application/json",
-                    () -> snapshot.getValue().getBytes(StandardCharsets.UTF_8));
+                "log", () -> diagnostics.stderrTail().getBytes(StandardCharsets.UTF_8));
+        // UIA snapshots may render credential-bearing controls; like
+        // screenshots they are suppressed when sensitive evidence capture is
+        // disabled (attachments.sensitive-screenshots=false).
+        if (context.config().sensitiveScreenshots()) {
+            int index = 0;
+            for (Map.Entry<String, String> snapshot : diagnostics.snapshots().entrySet()) {
+                index++;
+                String key = snapshot.getKey();
+                capture(context, problems,
+                        "desktop-snapshot-" + index + "-" + fileSafe(key) + ".json",
+                        "application/json", "snapshot",
+                        () -> snapshot.getValue().getBytes(StandardCharsets.UTF_8));
+            }
         }
 
         if (!problems.isEmpty()) {
@@ -91,8 +96,15 @@ public final class DesktopFailureEvidence implements FailureEvidenceHook {
     private static void capture(CaseContext context, List<Throwable> problems,
                                 String name, String mediaType,
                                 ThrowingBytes supplier) {
+        capture(context, problems, name, mediaType, "other", supplier);
+    }
+
+    private static void capture(CaseContext context, List<Throwable> problems,
+                                String name, String mediaType, String kind,
+                                ThrowingBytes supplier) {
         try {
-            context.attachEvidence(Evidence.of(name, mediaType, supplier.get()));
+            context.attachEvidence(Evidence.of(name, mediaType, kind,
+                    supplier.get(), false));
         } catch (Throwable t) {
             problems.add(t);
         }

@@ -2,6 +2,7 @@ package dev.e2e.allure;
 
 import dev.e2e.core.error.E2eError;
 import dev.e2e.core.error.ErrorKind;
+import dev.e2e.core.secret.Secrets;
 import dev.e2e.core.step.Evidence;
 import dev.e2e.core.step.Step;
 import dev.e2e.core.step.StepListener;
@@ -52,13 +53,15 @@ final class AllureStepReporter implements StepListener {
         try {
             String uuid = UUID.randomUUID().toString();
             StepResult result = new StepResult()
-                    .setName(step.name())
-                    .setDescription(step.description());
+                    // Mask before serialization: step text and parameters can
+                    // embed credentials (A16).
+                    .setName(Secrets.mask(step.name()))
+                    .setDescription(Secrets.mask(step.description()));
             java.util.List<Parameter> parameters = new java.util.ArrayList<>();
             for (Map.Entry<String, Object> param : step.parameters().entrySet()) {
                 parameters.add(new Parameter()
-                        .setName(param.getKey())
-                        .setValue(String.valueOf(param.getValue())));
+                        .setName(Secrets.mask(param.getKey()))
+                        .setValue(maskParameter(param.getKey(), param.getValue())));
             }
             result.setParameters(parameters);
             // 2-arg overload resolves the parent (current test/step) itself.
@@ -112,19 +115,90 @@ final class AllureStepReporter implements StepListener {
         }
     }
 
+    /**
+     * Serializes one step parameter value: credential-bearing names
+     * ({@link Secrets#isSensitiveName}) collapse to {@code ***} outright;
+     * every other value is scanned for known secret occurrences.
+     */
+    private static String maskParameter(String name, Object value) {
+        if (value == null) {
+            return "";
+        }
+        if (Secrets.isSensitiveName(name)) {
+            return "***";
+        }
+        return Secrets.mask(String.valueOf(value));
+    }
+
     @Override
     public void onEvidence(Evidence evidence) {
         if (evidence == null || evidence.sensitive()) {
             // Sensitive evidence is never serialized to the report.
             return;
         }
-        try (InputStream in = evidence.openContent()) {
-            Allure.getLifecycle().addAttachment(
-                    evidence.name(), evidence.mediaType(),
-                    extensionOf(evidence.name()), in);
+        // Sensitive-artifact policy (attachments.sensitive-screenshots):
+        // screenshots/UIA snapshots/DOM dumps may show credentials that
+        // cannot be reliably redacted — when the policy disables them they
+        // are dropped here even if a producer attached them anyway.
+        if (isSensitiveArtifact(evidence)
+                && !E2eAllure.runConfig().sensitiveScreenshots()) {
+            LOGGER.debug("Dropping sensitive artifact '{}' per "
+                    + "attachments.sensitive-screenshots=false", evidence.name());
+            return;
+        }
+        try {
+            if (isTextual(evidence)) {
+                // Text evidence is masked before serialization so embedded
+                // credentials never reach the raw result files (A16).
+                byte[] masked;
+                try (InputStream in = evidence.openContent()) {
+                    masked = Secrets.mask(new String(in.readAllBytes(),
+                            java.nio.charset.StandardCharsets.UTF_8))
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                }
+                Allure.getLifecycle().addAttachment(
+                        Secrets.mask(evidence.name()), evidence.mediaType(),
+                        extensionOf(evidence.name()), masked);
+            } else {
+                try (InputStream in = evidence.openContent()) {
+                    Allure.getLifecycle().addAttachment(
+                            Secrets.mask(evidence.name()), evidence.mediaType(),
+                            extensionOf(evidence.name()), in);
+                }
+            }
         } catch (Exception e) {
             LOGGER.warn("Failed to attach Allure evidence '{}'", evidence.name(), e);
         }
+    }
+
+    /** Kinds/media that may capture on-screen sensitive data. */
+    private static boolean isSensitiveArtifact(Evidence evidence) {
+        String kind = evidence.kind();
+        if ("screenshot".equals(kind) || "snapshot".equals(kind)
+                || "dom".equals(kind)) {
+            return true;
+        }
+        String mediaType = evidence.mediaType();
+        return mediaType != null && mediaType.startsWith("image/");
+    }
+
+    /** Whether evidence bytes are safe to mask as UTF-8 text. */
+    private static boolean isTextual(Evidence evidence) {
+        String mediaType = evidence.mediaType();
+        if (mediaType != null && (mediaType.startsWith("text/")
+                || mediaType.contains("json") || mediaType.contains("xml")
+                || mediaType.contains("javascript"))) {
+            return true;
+        }
+        String name = evidence.name();
+        if (name == null) {
+            return false;
+        }
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".txt") || lower.endsWith(".log")
+                || lower.endsWith(".json") || lower.endsWith(".csv")
+                || lower.endsWith(".md") || lower.endsWith(".yaml")
+                || lower.endsWith(".yml") || lower.endsWith(".html");
     }
 
     static Status mapStatus(StepStatus status, Throwable error) {
@@ -153,8 +227,9 @@ final class AllureStepReporter implements StepListener {
             return null;
         }
         StatusDetails details = new StatusDetails();
-        details.setMessage(String.valueOf(error.getMessage()));
-        details.setTrace(stackTrace(error));
+        // Exception messages/traces can embed credentials — mask first.
+        details.setMessage(Secrets.mask(String.valueOf(error.getMessage())));
+        details.setTrace(Secrets.mask(stackTrace(error)));
         return details;
     }
 
