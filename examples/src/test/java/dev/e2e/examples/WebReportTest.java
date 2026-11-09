@@ -297,7 +297,7 @@ class WebReportTest {
         Path cli = Path.of(cliHome);
         Path report = Path.of("build/web-report-acceptance", name + "-html").toAbsolutePath();
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
-            cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
+            cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
             "generate", "--clean", "--output", report.toString()));
         try (var files = Files.walk(results)) {
             files.filter(p -> p.toString().endsWith("-result.json")).map(Path::getParent).distinct().forEach(p -> command.add(p.toString()));

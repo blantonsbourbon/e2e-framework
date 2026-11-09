@@ -13,6 +13,9 @@ import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
 import com.microsoft.playwright.options.Cookie;
 import com.microsoft.playwright.Route;
 import com.microsoft.playwright.Page;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -35,6 +38,19 @@ class WebBrowserAcceptanceTest {
     }
 
     @Test void iframePopupUploadDownloadAndConditionalWaitUseNativeApis(CaseContext context, @TempDir Path files) throws Exception {
+        // WebKit does not consistently turn route.fulfill attachments into download events.
+        // Serve actual bytes while the page/frame/popup routes still exercise owner-thread callbacks.
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/download", exchange -> {
+            byte[] body = "Receipt for Ada\n".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
+            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=receipt.txt");
+            exchange.sendResponseHeaders(200, body.length);
+            try (var output = exchange.getResponseBody()) { output.write(body); }
+        });
+        server.start();
+        context.scope().registerResource(new ResourceRegistration("fixture.http", Ownership.FRAMEWORK_OWNED,
+            budget -> server.stop(0)));
         var web = context.session(WebSession.class);
         var page = web.page();
         Thread owner = Thread.currentThread();
@@ -50,9 +66,7 @@ class WebBrowserAcceptanceTest {
                     </script>
                     """));
             } else if (url.endsWith("/download")) {
-                route.fulfill(new Route.FulfillOptions().setContentType("text/plain")
-                    .setHeaders(Map.of("Content-Disposition", "attachment; filename=receipt.txt"))
-                    .setBody("Receipt for Ada\n"));
+                route.resume();
             } else {
                 route.fulfill(new Route.FulfillOptions().setContentType("text/html").setBody("""
                     <!doctype html><title>Native interactions</title>
@@ -66,7 +80,7 @@ class WebBrowserAcceptanceTest {
                     """));
             }
         });
-        page.navigate("https://fixture.e2e.test/interactions");
+        page.navigate("http://127.0.0.1:" + server.getAddress().getPort() + "/interactions");
         var frameName = page.frameLocator("iframe").getByLabel("Frame name");
         frameName.fill("Ada");
         assertThat(frameName).hasValue("Ada");
@@ -119,6 +133,10 @@ class WebBrowserAcceptanceTest {
         thread.join();
         assertInstanceOf(DriverOperationException.class, foreignFailure.get());
         var browser = web.browser();
+        String measuredVersion = browser.version();
+        assertFalse(measuredVersion.isBlank());
+        assertEquals(measuredVersion, context.scope().runtimeFacts().get("browser.version"));
+        assertEquals("1.61.0", context.scope().runtimeFacts().get("playwright.version"));
         context.scope().registerLifecycle(new CaseLifecycle() {
             @Override public void beforeCleanup(CaseScope scope, Throwable failure, TimeoutBudget budget, EvidenceSink sink) {
                 assertSame(page, web.existingPage().orElseThrow());
@@ -127,6 +145,7 @@ class WebBrowserAcceptanceTest {
             @Override public void afterCleanup(CaseScope scope, TimeoutBudget budget, EvidenceSink sink) {
                 assertTrue(page.isClosed());
                 assertFalse(browser.isConnected());
+                assertEquals(measuredVersion, scope.runtimeFacts().get("browser.version"), "Measured identity survives native cleanup");
             }
         });
     }

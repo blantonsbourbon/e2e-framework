@@ -30,6 +30,7 @@ public final class DesktopCli {
     private final ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     private volatile DesktopBinaryVersion verifiedVersion;
+    private volatile String verifiedProtocolVersion;
 
     public DesktopCli(DesktopProcessConfig config) { this.config = Objects.requireNonNull(config); }
 
@@ -49,6 +50,10 @@ public final class DesktopCli {
         return verifiedVersion = new DesktopBinaryVersion(data.get("version").textValue(),
                 data.get("target").textValue(), data.get("os").textValue());
     }
+
+    /** Observed identities only; reading never starts a process or supplies configured defaults. */
+    public java.util.Optional<DesktopBinaryVersion> verifiedVersion() { return java.util.Optional.ofNullable(verifiedVersion); }
+    public java.util.Optional<String> verifiedProtocolVersion() { return java.util.Optional.ofNullable(verifiedProtocolVersion); }
 
     public DesktopCommandResult execute(String command, List<String> arguments) {
         return execute(command, arguments, config.timeout());
@@ -95,7 +100,7 @@ public final class DesktopCli {
         List<String> args = new ArrayList<>(config.executableCommand());
         args.add(command);
         args.addAll(arguments);
-        ProcessBuilder builder = new ProcessBuilder(args).directory(config.workingDirectory().toFile());
+        ProcessBuilder builder = new ProcessBuilder(WindowsProcessArguments.literal(args)).directory(config.workingDirectory().toFile());
         builder.environment().put("AGENT_DESKTOP_HOME", config.stateDirectory().toString());
         // The adapter chooses an isolated namespace; inherited user session selection cannot redirect it.
         builder.environment().remove("AGENT_DESKTOP_SESSION");
@@ -310,6 +315,7 @@ public final class DesktopCli {
         if (output.exitCode() != 0) {
             throw protocol("INCONSISTENT_EXIT", "Success envelope with nonzero process exit", command, output, null);
         }
+        if (command.equals("version")) verifiedProtocolVersion = envelope.get("version").textValue();
         return new DesktopCommandResult(command, envelope.get("data"), output);
     }
 

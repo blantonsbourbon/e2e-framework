@@ -89,7 +89,7 @@ class CrossOrderTest {
         Path cli = Path.of(Objects.requireNonNull(System.getProperty("e2e.allure.cli.home"), "Configure pinned Allure CLI 2.34.1"));
         Path report = Path.of("build/cross-report-acceptance/html").toAbsolutePath();
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
-                cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
+                cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
                 "generate", "--clean", "--output", report.toString()));
         shards.forEach(shard -> command.add(shard.toString()));
         Path log = results.resolve("html-generation.log");

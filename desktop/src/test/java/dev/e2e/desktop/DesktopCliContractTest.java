@@ -126,13 +126,38 @@ class DesktopCliContractTest {
         assertEquals("not JSON", failure.context().get("stdout"));
     }
 
-    @Test void preservesLiteralArgumentsAndPassesWorkingAndDedicatedStateDirectories() {
+    @Test void preservesLiteralArgumentsAndPassesWorkingAndDedicatedStateDirectories() throws Exception {
         String literal = "$(touch should-not-exist); & | \"你好\" C:\\Program Files\\Fixture.exe";
-        DesktopCommandResult result = cli("echo").execute("snapshot", List.of("--app", literal));
+        List<String> arguments = List.of("--app", literal, "", "\"", "\"fully quoted\"", "inside\"quote", "before\\\"after", "trailing slash \\", "last");
+        DesktopCommandResult result = literalArgumentsCli().execute("snapshot", arguments);
         var decoder = java.util.Base64.getDecoder();
-        assertEquals("--app\0" + literal, new String(decoder.decode(result.data().path("arguments").asText()), java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(String.join("\0", arguments), new String(decoder.decode(result.data().path("arguments").asText()), java.nio.charset.StandardCharsets.UTF_8));
         assertEquals(temporary.toString(), new String(decoder.decode(result.data().path("cwd").asText()), java.nio.charset.StandardCharsets.UTF_8));
         assertEquals(temporary.resolve("state").toString(), new String(decoder.decode(result.data().path("state").asText()), java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private DesktopCli literalArgumentsCli() throws Exception {
+        if (java.io.File.separatorChar != '\\') return cli("echo");
+        String windows = System.getenv("WINDIR");
+        assertNotNull(windows, "Windows argv contract requires WINDIR and the built-in .NET Framework C# compiler");
+        Path compiler = Path.of(windows, "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
+        assertTrue(java.nio.file.Files.isRegularFile(compiler),
+                "Windows argv contract requires the built-in .NET Framework compiler: " + compiler);
+        Path source = temporary.resolve("LiteralArgumentsCli.cs");
+        try (var input = getClass().getResourceAsStream("LiteralArgumentsCli.cs")) {
+            assertNotNull(input, "Windows argv receiver source must be on the test resource classpath");
+            java.nio.file.Files.copy(input, source);
+        }
+        Path receiver = temporary.resolve("LiteralArgumentsCli.exe");
+        Path log = temporary.resolve("csc.log");
+        var compilerProcess = new ProcessBuilder(compiler.toString(), "/nologo", "/target:exe", "/out:" + receiver, source.toString())
+                .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        if (!compilerProcess.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)) {
+            compilerProcess.destroyForcibly();
+            fail("Windows argv receiver compilation timed out: " + log);
+        }
+        assertEquals(0, compilerProcess.exitValue(), java.nio.file.Files.readString(log));
+        return new DesktopCli(new DesktopProcessConfig(receiver, temporary, temporary.resolve("state"), Duration.ofSeconds(4)));
     }
 
     @Test void missingExecutableIsAnEnvironmentFailure() {

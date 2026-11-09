@@ -40,6 +40,7 @@ public final class WebSession implements CaseLifecycle {
     private void initialize() {
         var settings = new WebConfiguration(scope);
         settings.preflight();
+        recordSdkVersion(scope);
         var driverBudget = scope.caseBudget().nested(scope.config().get(ConfigKeys.DRIVER_TIMEOUT));
         try {
             // Browser provisioning is an explicit build/node preparation step, never test startup.
@@ -54,6 +55,7 @@ public final class WebSession implements CaseLifecycle {
             settings.launch.setTimeout(millis(driverBudget, "browser launch"));
             browser = type.launch(settings.launch);
             register("web.browser", browser::close);
+            scope.recordRuntimeFact("browser.version", browser.version());
             scope.checkActive();
             if (settings.storageState != null) settings.context.setStorageState(Files.readString(settings.storageState));
             boolean traceEnabled = !privacy.sensitive() && scope.config().get(ConfigKeys.WEB_TRACE) && captureEnabled() && scope.config().get(ConfigKeys.EVIDENCE_LOGS);
@@ -92,6 +94,12 @@ public final class WebSession implements CaseLifecycle {
         } catch (IOException failure) {
             throw new EnvironmentException("Cannot read storage state or prepare Web artifact directory", failure);
         }
+    }
+    static void recordSdkVersion(CaseScope scope) {
+        scope.checkOwner();
+        // Identity comes from the loaded SDK's manifest, not our dependency/configuration pin.
+        String version = Playwright.class.getPackage().getImplementationVersion();
+        if (version != null && !version.isBlank()) scope.recordRuntimeFact("playwright.version", version);
     }
     private void register(String name, Runnable close) {
         scope.registerResource(new ResourceRegistration(name, Ownership.FRAMEWORK_OWNED, budget -> {
@@ -163,14 +171,6 @@ public final class WebSession implements CaseLifecycle {
     private void publish(EvidenceSink evidence, String name, String mediaType, String extension, Path path) throws Exception {
         evidence.attach(new EvidenceDescription(name, mediaType, extension, path, null, Map.of("platform", "web")));
     }
-    @FunctionalInterface private interface Capture { void run() throws Exception; }
-    private static void attempt(List<Throwable> failures, TimeoutBudget budget, String operation, Capture capture) {
-        try {
-            budget.requireRemaining(operation);
-            capture.run();
-            budget.requireRemaining(operation);
-        } catch (Exception | Error failure) { failures.add(failure); }
-    }
 
     /** Capture each policy-approved item independently, before native resources close. */
     @Override public void beforeCleanup(CaseScope owner, Throwable failure, TimeoutBudget budget, EvidenceSink evidence) {
@@ -181,15 +181,15 @@ public final class WebSession implements CaseLifecycle {
         var failures = new ArrayList<Throwable>();
         if (publish && page != null) {
             if (scope.config().get(ConfigKeys.EVIDENCE_LOGS)) {
-                attempt(failures, budget, "web page URL", () -> publish(evidence, "Web page URL", "text/plain", "txt",
+                EvidenceCapture.attempt(failures, budget, "web page URL", () -> publish(evidence, "Web page URL", "text/plain", "txt",
                     Files.writeString(artifact("page-url.txt"), privacy.redact(page.url()))));
-                attempt(failures, budget, "web console log", () -> publish(evidence, "Web console log", "text/plain", "txt",
+                EvidenceCapture.attempt(failures, budget, "web console log", () -> publish(evidence, "Web console log", "text/plain", "txt",
                     Files.writeString(artifact("console.txt"), privacy.redact(String.join(System.lineSeparator(), consoleMessages)))));
-                attempt(failures, budget, "web page errors", () -> publish(evidence, "Web page errors", "text/plain", "txt",
+                EvidenceCapture.attempt(failures, budget, "web page errors", () -> publish(evidence, "Web page errors", "text/plain", "txt",
                     Files.writeString(artifact("page-errors.txt"), privacy.redact(String.join(System.lineSeparator(), pageErrors)))));
             }
             if (!privacy.sensitive() && scope.config().get(ConfigKeys.EVIDENCE_SCREENSHOTS)) {
-                attempt(failures, budget, "web screenshot", () -> {
+                EvidenceCapture.attempt(failures, budget, "web screenshot", () -> {
                     Path path = artifact("screenshot.png");
                     page.screenshot(new Page.ScreenshotOptions().setPath(path).setTimeout(millis(budget, "web screenshot")));
                     publish(evidence, "Web screenshot", "image/png", "png", path);
@@ -197,7 +197,7 @@ public final class WebSession implements CaseLifecycle {
             }
         }
         if (tracing) {
-            attempt(failures, budget, "web trace stop", () -> {
+            EvidenceCapture.attempt(failures, budget, "web trace stop", () -> {
                 // Without an output path Playwright discards a successful failure-only recording.
                 Path destination = publish ? artifact("trace.zip") : null;
                 context.tracing().stop(new Tracing.StopOptions().setPath(destination));
@@ -219,7 +219,7 @@ public final class WebSession implements CaseLifecycle {
         for (int index = 0; index < videos.size(); index++) {
             Video video = videos.get(index);
             String name = "Web video " + (index + 1);
-            attempt(failures, budget, name, () -> {
+            EvidenceCapture.attempt(failures, budget, name, () -> {
                 if (publishVideo) {
                     // path() must run after context.close(), on the same owner as all native calls.
                     Path source = video.path();
@@ -237,7 +237,7 @@ public final class WebSession implements CaseLifecycle {
             });
         }
         if (videoRecordingDirectory != null) {
-            attempt(failures, budget, "web video recording directory cleanup", () -> Files.deleteIfExists(videoRecordingDirectory));
+            EvidenceCapture.attempt(failures, budget, "web video recording directory cleanup", () -> Files.deleteIfExists(videoRecordingDirectory));
         }
         if (!failures.isEmpty()) {
             var diagnostic = new ResourceCleanupException("Web video finalization failed", failures.get(0));

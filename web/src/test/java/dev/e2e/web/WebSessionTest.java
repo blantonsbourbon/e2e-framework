@@ -43,6 +43,8 @@ class WebSessionTest {
             assertEquals(dev.e2e.core.Browser.WEBKIT, context.config().get(ConfigKeys.WEB_BROWSER));
             assertTrue(context.config().get(ConfigKeys.WEB_HEADED));
             assertTrue(context.scope().resources().isEmpty(), "Provider discovery and preflight must stay lazy");
+            assertEquals("1.61.0", context.scope().runtimeFacts().get("playwright.version"), "Read the loaded SDK artifact identity");
+            assertFalse(context.scope().runtimeFacts().containsKey("browser.version"), "No browser was launched");
             var rejected = new AtomicReference<Throwable>();
             var other = new Thread(() -> {
                 try { context.session(WebSession.class); } catch (Throwable failure) { rejected.set(failure); }

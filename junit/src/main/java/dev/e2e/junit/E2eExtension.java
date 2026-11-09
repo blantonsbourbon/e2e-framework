@@ -155,7 +155,7 @@ public final class E2eExtension implements BeforeEachCallback, AfterEachCallback
         }
         var result = new CaseResult(state.caseId, state.parameterKey, state.attempt,
             context == null ? UUID.randomUUID() : context.scope().executionId(),
-            context == null ? null : context.config(), status(state.failure), state.phase, state.failure);
+            context == null ? null : context.config(), status(state.failure), state.phase, state.failure, state.privacy, context == null ? Map.of() : context.scope().runtimeFacts());
         for (var listener : listeners) {
             try { listener.completed(result); }
             catch (Exception | Error diagnostic) { state.record(new ResourceCleanupException("Result completion failed", diagnostic), FailurePhase.CLEANUP); }

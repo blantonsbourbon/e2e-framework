@@ -41,7 +41,7 @@ class RetryReportAcceptanceTest {
         Path cli = Path.of(Objects.requireNonNull(System.getProperty("e2e.allure.cli.home"), "Pinned CLI required"));
         Path html = output.resolve("html");
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
-            cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
+            cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
             "generate", "--clean", "--output", html.toString()));
         try (var files = Files.walk(results)) { files.filter(path -> path.toString().endsWith("-result.json")).map(Path::getParent).distinct().forEach(path -> command.add(path.toString())); }
         Path log = output.resolve("html.log");

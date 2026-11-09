@@ -81,11 +81,7 @@ public final class DesktopLocator {
     }
     /** Dispatches once; the caller asserts the business outcome, including window closure. */
     public void click() {
-        TimeoutBudget budget = window.session().scope().actionBudget();
-        String ref = DesktopSession.requiredText(resolve(budget), "ref_id");
-        JsonNode report = window.session().execute("click", List.of(ref, "--timeout-ms",
-                Long.toString(Math.max(1, budget.requireRemaining("click").toMillis()))), budget);
-        verifyReport("click", report);
+        semanticAction("click", List.of(), window.session().scope().actionBudget());
     }
     /** Sets the checked state semantically, then verifies it from fresh observations. */
     public void check() { setSemanticState("check", DesktopState.CHECKED, true); }

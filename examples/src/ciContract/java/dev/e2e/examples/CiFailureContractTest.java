@@ -41,7 +41,7 @@ class CiFailureContractTest {
         Path cli = Path.of(System.getProperty("e2e.allure.cli.home"));
         Path report = root.resolve("html");
         var command = javaCommand();
-        command.addAll(List.of("-cp", cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"),
+        command.addAll(List.of("-cp", cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"),
                 "io.qameta.allure.CommandLine", "generate", "--clean", "--output", report.toString(),
                 raw.get(0).getParent().toString()));
         var builder = new ProcessBuilder(command);

@@ -13,6 +13,11 @@ name: Backend validation
 permissions:
   contents: read
 
+# WebKit shutdown can exceed ten seconds on shared hosted workers. Keep cleanup
+# bounded while allowing the adapter to close every owner-thread resource.
+env:
+  E2E_TIMEOUT_CLEANUP: PT30S
+
 concurrency:
   group: backend-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

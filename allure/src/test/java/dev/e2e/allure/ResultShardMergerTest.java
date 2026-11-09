@@ -227,7 +227,7 @@ class ResultShardMergerTest {
         assertNotNull(home, "Run :allure:test or set e2e.allure.cli.home to the pinned CLI distribution");
         Path cli = Path.of(home);
         Path report = Path.of("build/allure-merged-report").toAbsolutePath();
-        runProcess(List.of(javaExecutable(), "-cp", cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"),
+        runProcess(List.of(javaExecutable(), "-cp", cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"),
             "io.qameta.allure.CommandLine", "generate", "--clean", "--output", report.toString(), merged.toString()),
             directory.resolve("allure.log"), cli);
         assertTrue(Files.exists(report.resolve("index.html")));

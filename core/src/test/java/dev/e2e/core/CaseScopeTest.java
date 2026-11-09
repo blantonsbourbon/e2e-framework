@@ -43,6 +43,25 @@ class CaseScopeTest {
         scope.beginCleanup();
         assertThrows(DriverOperationException.class, () -> scope.registerResource(new ResourceRegistration("too-late", Ownership.FRAMEWORK_OWNED, budget -> {})));
     }
+    @Test void runtimeFactsAreCaseLocalOwnerWrittenSnapshotsThatSurviveCleanup() throws Exception {
+        var scope = new CaseScope("runtime", CaseConfig.defaults());
+        scope.recordRuntimeFact("browser.version", "130.4.2");
+        var snapshot = scope.runtimeFacts();
+        scope.recordRuntimeFact("desktop.protocol.version", "2.6");
+        assertFalse(snapshot.containsKey("desktop.protocol.version"), "Earlier snapshots must not change");
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.put("browser.version", "mutated"));
+        var rejected = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var other = new Thread(() -> {
+            try { scope.recordRuntimeFact("browser.version", "wrong thread"); }
+            catch (Throwable failure) { rejected.set(failure); }
+        });
+        other.start(); other.join();
+        assertInstanceOf(DriverOperationException.class, rejected.get());
+        scope.beginCleanup();
+        assertEquals("130.4.2", scope.runtimeFacts().get("browser.version"));
+        assertEquals("2.6", scope.runtimeFacts().get("desktop.protocol.version"));
+        assertFalse(new CaseScope("other", CaseConfig.defaults()).runtimeFacts().containsKey("browser.version"));
+    }
     @Test void scopeRejectsCrossThreadDriverAccess() throws Exception {
         CaseScope scope = new CaseScope("thread-bound", CaseConfig.defaults());
         java.util.concurrent.atomic.AtomicReference<Throwable> error = new java.util.concurrent.atomic.AtomicReference<>();

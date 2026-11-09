@@ -19,7 +19,7 @@ public final class AllureCaseListener implements CaseListener {
 
     @Override public void initialized(CaseContext context) {
         String uuid = uuid();
-        var state = new State(uuid, context.config());
+        var state = new State(uuid, context.config(), Privacy.from(context.config()));
         STATES.put(uuid, state);
         CURRENT.get().push(state);
         ShardResultsWriter.associate(uuid, state.directory);
@@ -56,8 +56,10 @@ public final class AllureCaseListener implements CaseListener {
         try (var input = Files.newInputStream(evidence.path())) { Allure.getLifecycle().writeAttachment(attachment.getSource(), input); }
     }
     @Override public void completed(CaseResult result) {
-        var state = STATES.computeIfAbsent(uuid(), key -> new State(key, result.config()));
+        var state = STATES.computeIfAbsent(uuid(), key -> new State(key, result.config(), result.privacy()));
         state.result = result;
+        // Initialization can fail before initialized() established a reporting context.
+        if (CURRENT.get().isEmpty() || CURRENT.get().peek() != state) CURRENT.get().push(state);
         ShardResultsWriter.associate(state.uuid, state.directory);
         if (result.failure() != null && result.failure().getSuppressed().length > 0) {
             var text = new StringWriter();
@@ -100,12 +102,11 @@ public final class AllureCaseListener implements CaseListener {
         final String node = System.getProperty("e2e.allure.node", System.getenv().getOrDefault("HOSTNAME", "unknown"));
         final String source = System.getProperty("e2e.allure.source", "junit");
         CaseResult result;
-        State(String uuid, CaseConfig config) {
+        State(String uuid, CaseConfig config, Privacy privacy) {
             this.uuid = uuid; this.config = config;
-            privacy = config == null ? Privacy.process() : Privacy.from(config);
+            this.privacy = privacy;
             directory = ShardResultsWriter.directory(config == null ? ShardResultsWriter.defaultBase() : config.get(ConfigKeys.RESULTS_DIRECTORY), shard);
-            if (config != null) config.get(ConfigKeys.SENSITIVE_PARAMETERS).forEach(key -> sensitive.add(key.toLowerCase(Locale.ROOT)));
-            else Collections.addAll(sensitive, System.getProperty("e2e.sensitive.parameters", "").toLowerCase(Locale.ROOT).split(","));
+            sensitive.addAll(privacy.parameterNames());
         }
         void apply(TestResult test) {
             if (result == null) return;
@@ -121,6 +122,7 @@ public final class AllureCaseListener implements CaseListener {
             label(test, "attempt", Integer.toString(result.attempt())); label(test, "executionId", result.executionId().toString());
             label(test, "runId", ShardResultsWriter.RUN_ID); label(test, "shard", shard); label(test, "node", node); label(test, "source", source);
             label(test, "target", target); label(test, "browser", browser); label(test, "os", platform());
+            result.runtimeFacts().forEach((name, value) -> label(test, "runtime." + name, value));
             if (result.failurePhase() != null) label(test, "failurePhase", result.failurePhase().name());
             test.getParameters().removeIf(parameter -> sensitive.contains(parameter.getName().toLowerCase(Locale.ROOT)));
             filter(test.getSteps());

@@ -19,14 +19,16 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
 class PrivacyAcceptanceTest {
     @TempDir Path output;
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"body", "initialization", "cleanup"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"body", "initialization", "cleanup", "override-initialization", "environment-initialization"})
     void envSecretNeverReachesRawArtifactsOrFrameworkExceptionRenderingButOriginalCauseRemainsInMemory(String scenario) throws Exception {
         String secret = "ticket14-secret-" + UUID.randomUUID();
         Path archive = output.resolve("archive");
         Path processLog = output.resolve("framework.log");
-        var command = List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
             "-De2e.results.directory=" + archive, "-De2e.sensitive.environment=TICKET14_PASSWORD",
-            "-De2e.sensitive.parameters=password", "-cp", System.getProperty("java.class.path"), Producer.class.getName(), scenario);
+            "-De2e.sensitive.parameters=password", "-cp", System.getProperty("java.class.path"), Producer.class.getName(), scenario));
+        if (!scenario.equals("initialization") && scenario.endsWith("initialization"))
+            command.remove("-De2e.sensitive.environment=TICKET14_PASSWORD");
         var builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(processLog.toFile());
         builder.environment().put("TICKET14_PASSWORD", secret);
         var process = builder.start();
@@ -42,7 +44,7 @@ class PrivacyAcceptanceTest {
         assertTrue(result.toString().contains("[REDACTED]"));
         assertFalse(result.toString().contains("HIDDEN-RAW"));
         assertFalse(result.toString().contains("MASKED-RAW"));
-        if (!scenario.equals("initialization")) assertTrue(result.path("attachments").size() >= 1, "redacted useful diagnostics must remain");
+        if (!scenario.endsWith("initialization")) assertTrue(result.path("attachments").size() >= 1, "redacted useful diagnostics must remain");
         assertTrue(files.stream().noneMatch(path -> path.toString().endsWith(".png")), "sensitive opaque media must never be persisted");
     }
     public static class Producer {
@@ -50,11 +52,42 @@ class PrivacyAcceptanceTest {
             Sensitive.scenario = args[0];
             if (args[0].equals("initialization")) System.setProperty("e2e.web.browser", System.getenv("TICKET14_PASSWORD"));
             var summary = new SummaryGeneratingListener();
-            LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request().selectors(selectClass(Sensitive.class)).build(), summary);
+            LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request().selectors(selectClass(switch (args[0]) {
+                case "override-initialization" -> OverrideInitialization.class;
+                case "environment-initialization" -> EnvironmentInitialization.class;
+                default -> Sensitive.class;
+            })).build(), summary);
             summary.getSummary().printFailuresTo(new PrintWriter(System.out, true));
             if (summary.getSummary().getTestsFailedCount() != 1 || Sensitive.original == null ||
                 !Sensitive.original.failure().getCause().getMessage().toLowerCase(Locale.ROOT).contains(System.getenv("TICKET14_PASSWORD").toLowerCase(Locale.ROOT))) System.exit(2);
         }
+    }
+    private static E2eExtension initializationExtension(boolean override) {
+        var settings = Map.<String,Object>of("sensitive.environment", List.of("TICKET14_PASSWORD"),
+            "web.browser", System.getenv("TICKET14_PASSWORD"));
+        var builder = E2eExtension.builder().listener(new CaseListener() {
+            @Override public void completed(CaseResult result) { Sensitive.original = result; }
+        });
+        if (override) return builder.overrides(settings).build();
+        // Exercise the documented properties-file path, not only an already constructed map.
+        try {
+            Path source = Files.createTempFile("e2e-initialization-environment-", ".properties");
+            try {
+                var properties = new Properties();
+                properties.setProperty("sensitive.environment", "TICKET14_PASSWORD");
+                properties.setProperty("web.browser", System.getenv("TICKET14_PASSWORD"));
+                try (var writer = Files.newBufferedWriter(source)) { properties.store(writer, "initialization privacy fixture"); }
+                return builder.environmentConfig(CaseConfig.load(source)).build();
+            } finally { Files.deleteIfExists(source); }
+        } catch (IOException failure) { throw new UncheckedIOException(failure); }
+    }
+    public static class OverrideInitialization {
+        @RegisterExtension static E2eExtension e2e = initializationExtension(true);
+        @Test void neverRuns() { fail("invalid configuration must stop initialization"); }
+    }
+    public static class EnvironmentInitialization {
+        @RegisterExtension static E2eExtension e2e = initializationExtension(false);
+        @Test void neverRuns() { fail("invalid configuration must stop initialization"); }
     }
     public static class Sensitive {
         static CaseResult original;
@@ -70,6 +103,7 @@ class PrivacyAcceptanceTest {
             Allure.parameter("masked", "MASKED-RAW", io.qameta.allure.model.Parameter.Mode.MASKED);
             Allure.parameter("public", "safe useful diagnostic");
             Allure.label("free-label", secret);
+            context.scope().recordRuntimeFact("driver.version", secret);
             Allure.link("link " + secret, "https://example.test/?token=" + secret);
             Allure.description("description " + secret);
             Allure.addAttachment("runtime " + secret, "text/plain", "raw runtime " + secret, ".txt");

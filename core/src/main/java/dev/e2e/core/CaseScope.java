@@ -17,6 +17,7 @@ public final class CaseScope {
     private final Map<Class<?>,Object> services = new HashMap<>();
     private final List<ResourceRegistration> resources = new ArrayList<>();
     private final List<CaseLifecycle> lifecycles = new ArrayList<>();
+    private final Map<String,String> runtimeFacts = new LinkedHashMap<>();
     private volatile boolean cancelled;
     private TimeoutBudget cleanupBudget;
 
@@ -33,12 +34,26 @@ public final class CaseScope {
         this.config = Objects.requireNonNull(config);
         this.nanoClock = Objects.requireNonNull(nanoClock);
         this.caseBudget = TimeoutBudget.start(config.get(ConfigKeys.CASE_TIMEOUT), nanoClock);
+        for (String property : List.of("os.name", "os.version", "os.arch")) {
+            String observed = System.getProperty(property);
+            if (observed != null && !observed.isBlank()) runtimeFacts.put(property, observed);
+        }
     }
     public String caseId() { return caseId; }
     public String parameterKey() { return parameterKey; }
     public int attempt() { return attempt; }
     public UUID executionId() { return executionId; }
     public CaseConfig config() { return config; }
+    /** Adapters record observed runtime identities on the owner thread, including partial startup.
+     * Facts are diagnostic context, never stable case/history identity. */
+    public void recordRuntimeFact(String name, String value) {
+        checkOwner();
+        if (Objects.requireNonNull(name).isBlank() || Objects.requireNonNull(value).isBlank())
+            throw new IllegalArgumentException("Runtime facts require nonblank names and values");
+        runtimeFacts.put(name, value);
+    }
+    /** Immutable snapshot retained independently of native handles, also readable after cleanup. */
+    public Map<String,String> runtimeFacts() { checkOwner(); return Map.copyOf(runtimeFacts); }
     public TimeoutBudget caseBudget() { return caseBudget; }
     public TimeoutBudget actionBudget() { checkActive(); return caseBudget.nested(config.get(ConfigKeys.ACTION_TIMEOUT)); }
     public TimeoutBudget assertionBudget() { checkActive(); return caseBudget.nested(config.get(ConfigKeys.ASSERTION_TIMEOUT)); }

@@ -52,6 +52,15 @@ final class DesktopDiagnostics implements CaseLifecycle {
             record(actions, command + ": " + failure.getClass().getSimpleName());
             if (failure instanceof FrameworkFailure diagnostic) record(stderr, diagnostic.context().get("stderr"));
             throw failure;
+        } finally {
+            // execute() validates version lazily before the requested command; retain it even when
+            // later status/schema/permission checks fail, without another native invocation.
+            cli.verifiedVersion().ifPresent(identity -> {
+                scope.recordRuntimeFact("desktop.binary.version", identity.version());
+                scope.recordRuntimeFact("desktop.binary.target", identity.target());
+                scope.recordRuntimeFact("desktop.binary.os", identity.os());
+                cli.verifiedProtocolVersion().ifPresent(value -> scope.recordRuntimeFact("desktop.protocol.version", value));
+            });
         }
     }
     private boolean collect(ConfigKey<Boolean> kind) {
@@ -69,15 +78,15 @@ final class DesktopDiagnostics implements CaseLifecycle {
         EvidencePolicy policy = scope.config().get(ConfigKeys.EVIDENCE_POLICY);
         if (policy == EvidencePolicy.NONE || policy == EvidencePolicy.FAILURE_ONLY && failure == null) return;
         List<Throwable> failures = new ArrayList<>();
-        if (snapshot != null && collect(ConfigKeys.EVIDENCE_SNAPSHOTS)) attempt(failures, budget, "desktop UIA snapshot", () ->
+        if (snapshot != null && collect(ConfigKeys.EVIDENCE_SNAPSHOTS)) EvidenceCapture.attempt(failures, budget, "desktop UIA snapshot", () ->
             materialize(sink, "Desktop UIA snapshot", "application/json", "json", path -> Files.writeString(path, snapshot)));
         if (collect(ConfigKeys.EVIDENCE_LOGS)) {
-            attempt(failures, budget, "desktop action summary", () -> materialize(sink, "Desktop action summary", "text/plain", "txt",
+            EvidenceCapture.attempt(failures, budget, "desktop action summary", () -> materialize(sink, "Desktop action summary", "text/plain", "txt",
                 path -> Files.writeString(path, String.join(System.lineSeparator(), actions))));
-            attempt(failures, budget, "desktop driver stderr", () -> materialize(sink, "Desktop driver stderr", "text/plain", "txt",
+            EvidenceCapture.attempt(failures, budget, "desktop driver stderr", () -> materialize(sink, "Desktop driver stderr", "text/plain", "txt",
                 path -> Files.writeString(path, String.join(System.lineSeparator(), stderr))));
         }
-        if (cli != null && collect(ConfigKeys.EVIDENCE_SCREENSHOTS)) attempt(failures, budget, "desktop screenshot", () ->
+        if (cli != null && collect(ConfigKeys.EVIDENCE_SCREENSHOTS)) EvidenceCapture.attempt(failures, budget, "desktop screenshot", () ->
             materialize(sink, "Desktop screenshot", "image/png", "png", path -> {
                 List<String> args = new ArrayList<>();
                 args.add(path.toString());
@@ -92,15 +101,8 @@ final class DesktopDiagnostics implements CaseLifecycle {
             throw diagnostic;
         }
     }
-    @FunctionalInterface private interface Capture { void run() throws Exception; }
     @FunctionalInterface private interface Materialize { void write(Path path) throws Exception; }
-    private static void attempt(List<Throwable> failures, TimeoutBudget budget, String operation, Capture capture) {
-        try {
-            budget.requireRemaining(operation);
-            capture.run();
-            budget.requireRemaining(operation);
-        } catch (Exception | Error failure) { failures.add(failure); }
-    }
+
     /** The sink must consume synchronously; raw staging files never enter archived result directories. */
     private static void materialize(EvidenceSink sink, String name, String mediaType, String extension, Materialize producer) throws Exception {
         Path path = Files.createTempFile("e2e-desktop-evidence-", "." + extension);

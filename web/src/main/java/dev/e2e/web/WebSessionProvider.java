@@ -10,6 +10,7 @@ public final class WebSessionProvider implements SessionProvider<WebSession> {
     @Override public void preflight(CaseScope scope) {
         scope.checkActive();
         new WebConfiguration(scope).preflight();
+        WebSession.recordSdkVersion(scope);
     }
     @Override public WebSession create(CaseScope scope) { return WebSession.open(scope); }
 }

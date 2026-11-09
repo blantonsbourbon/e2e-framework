@@ -64,7 +64,7 @@ class DesktopReportTest {
         Path cli = Path.of(Objects.requireNonNull(System.getProperty("e2e.allure.cli.home"), "Configure the pinned Allure CLI 2.34.1"));
         Path report = Path.of("build/desktop-report-acceptance/html").toAbsolutePath();
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-cp",
-                cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
+                cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"), "io.qameta.allure.CommandLine",
                 "generate", "--clean", "--output", report.toString()));
         shards.forEach(path -> command.add(path.toString()));
         Path generationLog = results.resolve("html-generation.log");

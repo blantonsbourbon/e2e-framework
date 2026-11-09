@@ -25,7 +25,7 @@ public final class DesktopSession {
         command.addAll(List.copyOf(arguments));
         Process process;
         try {
-            process = new ProcessBuilder(command)
+            process = new ProcessBuilder(WindowsProcessArguments.literal(command))
                     .directory(scope.config().get(ConfigKeys.DESKTOP_WORKING_DIRECTORY).toFile())
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
         } catch (java.io.IOException failure) {

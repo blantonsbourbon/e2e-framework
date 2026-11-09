@@ -67,13 +67,19 @@ class WebPrivacyAcceptanceTest {
             web.browserContext().route("**/*", route -> route.fulfill(new Route.FulfillOptions().setContentType("text/html")
                 .setBody("<h1>" + secret + "</h1>")));
             var page = web.page();
-            assertNull(page.video(), "sensitive pages must never start video recording");
             page.navigate("https://fixture.e2e.test/?token=" + secret);
             page.evaluate("secret => console.log('credential '+secret)", secret);
             assertFalse(web.consoleMessages().toString().contains(secret), "producer buffers already redact known values");
             context.scope().registerLifecycle(new CaseLifecycle() {
                 public void afterCleanup(CaseScope scope, TimeoutBudget budget, EvidenceSink sink) {
                     assertTrue(page.isClosed());
+                    // Playwright 1.61 can expose a Video handle without a recording. A finalized
+                    // recording would have a path here, even if framework publication were broken.
+                    var video = page.video();
+                    if (video != null) {
+                        var unrecorded = assertThrows(com.microsoft.playwright.PlaywrightException.class, video::path);
+                        assertTrue(unrecorded.getMessage().contains("Video recording has not been started"), unrecorded.getMessage());
+                    }
                     assertTrue(web.tracePath().isEmpty()); assertTrue(web.videoPaths().isEmpty());
                     closed = true;
                 }

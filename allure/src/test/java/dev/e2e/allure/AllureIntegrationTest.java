@@ -143,6 +143,30 @@ class AllureIntegrationTest {
             context.step("customer " + key, () -> Allure.parameter("customer", key));
         }
     }
+    @Test void measuredRuntimeFactsSurviveCleanupAndVersionChangesDoNotSplitStableHistory() throws Exception {
+        RuntimeVersions.browserVersion = "130.4.2";
+        var first = run(RuntimeVersions.class, "version-first").get(0);
+        assertEquals("130.4.2", label(first, "runtime.browser.version"));
+        assertEquals("1.61.0", label(first, "runtime.playwright.version"));
+        assertEquals(System.getProperty("os.version"), label(first, "runtime.os.version"));
+        RuntimeVersions.browserVersion = "131.1.0";
+        var results = run(RuntimeVersions.class, "version-second");
+        var second = results.stream().filter(result -> label(result, "shard").equals("version-second")).findFirst().orElseThrow();
+        assertEquals("131.1.0", label(second, "runtime.browser.version"));
+        assertEquals(first.path("historyId"), second.path("historyId"));
+        assertNotEquals(first.path("uuid"), second.path("uuid"));
+    }
+    @ExtendWith(E2eExtension.class)
+    public static class RuntimeVersions {
+        static String browserVersion;
+        @Test @CaseId("RUNTIME-VERSIONS") void observed(CaseContext context) {
+            // A report-neutral adapter uses the same Core boundary; native adapters have their own acceptance.
+            context.scope().recordRuntimeFact("browser.version", browserVersion);
+            context.scope().recordRuntimeFact("playwright.version", "1.61.0");
+            context.scope().registerResource(new ResourceRegistration("runtime fixture", Ownership.FRAMEWORK_OWNED,
+                budget -> assertEquals(browserVersion, context.scope().runtimeFacts().get("browser.version"))));
+        }
+    }
     @Test void containersKeepOnlyChildrenPresentInEachConfiguredResultsDirectory() throws Exception {
         SplitDirectories.base = output.resolve("results");
         var results = run(SplitDirectories.class, "split", 2, 0, 0);
@@ -203,7 +227,7 @@ class AllureIntegrationTest {
         Path cli = Path.of(home);
         Path report = Path.of("build/allure-integration-report").toAbsolutePath();
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-            "-cp", cli.resolve("lib/*") + java.io.File.pathSeparator + cli.resolve("lib/config"),
+            "-cp", cli.resolve("lib") + java.io.File.separator + "*" + java.io.File.pathSeparator + cli.resolve("lib/config"),
             "io.qameta.allure.CommandLine", "generate", "--clean", "--output", report.toString()));
         try (var files = Files.walk(output.resolve("results"))) {
             files.filter(p -> p.toString().endsWith("-result.json")).map(Path::getParent).distinct()

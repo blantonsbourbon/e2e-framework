@@ -37,6 +37,26 @@ class DesktopProviderTest {
             try (var lease = DesktopLock.acquire(lock, Duration.ofMillis(100), () -> false)) { }
         }
     }
+    @Test void runtimeFactsComeFromVerifiedNativeIdentitiesAndSurviveFailedPreflightAndCleanup() throws Exception {
+        for (String scenario : List.of("good", "denied", "bad-version", "bad-protocol")) {
+            var scope = scope();
+            var provider = new DesktopSessionProvider(new DesktopEnvironment("Windows 11", "Console"),
+                ignored -> cli(scenario), temporary.resolve("versions.lock"));
+            if (scenario.equals("good")) provider.preflight(scope);
+            else assertThrows(E2eException.class, () -> provider.preflight(scope));
+            scope.beginCleanup();
+            for (var lifecycle : scope.lifecycles()) lifecycle.release(scope);
+            if (scenario.equals("good") || scenario.equals("denied")) {
+                assertEquals("1.2.0", scope.runtimeFacts().get("desktop.binary.version"), scenario);
+                assertEquals("2.6", scope.runtimeFacts().get("desktop.protocol.version"), scenario);
+                assertEquals("x86_64", scope.runtimeFacts().get("desktop.binary.target"), scenario);
+                assertEquals("windows", scope.runtimeFacts().get("desktop.binary.os"), scenario);
+            } else {
+                assertFalse(scope.runtimeFacts().containsKey("desktop.binary.version"), scenario);
+                assertFalse(scope.runtimeFacts().containsKey("desktop.protocol.version"), scenario);
+            }
+        }
+    }
     @Test void defaultLockIdentityDoesNotDependOnNativeNamespaceOrDirectories() {
         Path expected = DesktopLock.defaultPath();
         assertTrue(expected.isAbsolute());
