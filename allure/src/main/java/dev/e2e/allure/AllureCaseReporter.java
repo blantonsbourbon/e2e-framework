@@ -57,17 +57,34 @@ final class AllureCaseReporter implements CaseResultListener {
             }
             decorate(lifecycle, testUuid, result);
             attachDiagnostics(lifecycle, result);
-            if (isCleanupOnlyFailure(result)) {
+            if (isAssertionFailure(result)) {
+                finalizeAs(lifecycle, testUuid, result, Status.FAILED,
+                        "Assertion failure: ");
+            } else if (isCleanupOnlyFailure(result)) {
                 finalizeAsBroken(lifecycle, testUuid, result);
             }
         } catch (RuntimeException | Error e) {
-            LOGGER.warn("Allure case reporting failed for '{}'", result.displayId(), e);
+            LOGGER.warn("Allure case reporting failed for '{}'", result.logicalCaseId(), e);
         }
     }
 
     private static boolean isCleanupOnlyFailure(CaseResult result) {
         return result.outcome() == CaseResult.Outcome.FAILED
                 && result.phase() == CaseResult.FailurePhase.CLEANUP;
+    }
+
+    /**
+     * The framework's {@code dev.e2e.core.error.AssertionFailure} is a
+     * {@code RuntimeException}, not an {@link AssertionError} — the official
+     * adapter would report it {@code broken}, but the spec maps assertion
+     * failures to {@code failed} (断言不满足为 failed). This covers desktop
+     * {@code Expectation} timeouts and any other framework assertion;
+     * JUnit/AssertJ {@code AssertionError}s already map correctly and are
+     * left to the adapter.
+     */
+    private static boolean isAssertionFailure(CaseResult result) {
+        return result.outcome() == CaseResult.Outcome.FAILED
+                && result.failure() instanceof dev.e2e.core.error.AssertionFailure;
     }
 
     private void decorate(AllureLifecycle lifecycle, String testUuid, CaseResult result) {
@@ -93,7 +110,7 @@ final class AllureCaseReporter implements CaseResultListener {
             // the dimensions that change result meaning (target, browser).
             // Deliberately excludes the attempt number — Allure groups
             // same-historyId results as retries of one logical test.
-            String historyId = result.displayId()
+            String historyId = result.logicalCaseId()
                     + "@" + config.runTarget() + "/" + config.browser().name()
                             .toLowerCase(java.util.Locale.ROOT);
             tr.setHistoryId(historyId);
@@ -116,11 +133,22 @@ final class AllureCaseReporter implements CaseResultListener {
 
     private void finalizeAsBroken(AllureLifecycle lifecycle, String testUuid,
                                   CaseResult result) {
+        finalizeAs(lifecycle, testUuid, result, Status.BROKEN,
+                "Cleanup-only failure: ");
+    }
+
+    /**
+     * Finalizes the still-open Allure test with an explicit status before
+     * the adapter's {@code executionFinished} runs; the adapter's subsequent
+     * write is a no-op because the test is no longer scheduled.
+     */
+    private void finalizeAs(AllureLifecycle lifecycle, String testUuid,
+                            CaseResult result, Status status, String prefix) {
         Throwable failure = result.failure();
         lifecycle.updateTestCase(testUuid, tr -> {
-            tr.setStatus(Status.BROKEN);
+            tr.setStatus(status);
             StatusDetails details = new StatusDetails();
-            details.setMessage("Cleanup-only failure: "
+            details.setMessage(prefix
                     + (failure == null ? "unknown" : failure));
             if (failure != null) {
                 details.setTrace(stackTrace(failure));
